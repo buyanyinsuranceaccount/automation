@@ -24,7 +24,7 @@ Two services from this one repo: `backend` (FastAPI + Playwright) and `frontend`
 | `FIDELITY_PORTAL_USERNAME` | portal username |
 | `FIDELITY_PORTAL_PASSWORD` | portal password |
 | `FIDELITY_PORTAL_LIVE_ENABLED` | `true` |
-| `FIDELITY_VCC_LIVE_VERIFIED` | `true` |
+| `FIDELITY_VCC_LIVE_VERIFIED` | `false` (set to `true` only after the Buy/VCC steps are verified against the live portal in a supervised test) |
 | `FIDELITY_PORTAL_REUSE_SESSION` | `true` |
 
 `DATA_DIR=/data`, `PLAYWRIGHT_HEADLESS=true` and `CHROMIUM_NO_SANDBOX=1` are already set in the Dockerfile.
