@@ -23,6 +23,7 @@ from app.automation.browser.session import BrowserSession
 from app.automation.fidelity import selectors as sel
 from app.automation.fidelity.basic_info_test import (
     BasicInfoTestRunResult,
+    _dismiss_ok_modals,
     _ensure_logged_in,
     _fill_basic_info,
     _fill_step1,
@@ -44,12 +45,14 @@ from app.automation.fidelity.plan_catalog import (
     plan_key_from_coverage_preference,
     resolve_plan_option,
 )
+from app.automation.fidelity import approvals
 from app.automation.fidelity.plan_details_discovery import (
     PlanDetailsDiscoveryResult,
     _click_wizard_next_once,
     _plan_details_step_active,
     _portal_busy_overlay_visible,
     _wait_for_portal_idle_or_plan_details,
+    is_plan_restriction_notice,
     is_vehicle_modified_human_gate,
 )
 
@@ -926,12 +929,53 @@ async def run_plan_details_automation(
             proxy = PlanDetailsDiscoveryResult(
                 success=False, stopped_at="basic_info_next"
             )
-            ok = await _click_wizard_next_once(page, proxy)
+            ok = await _click_wizard_next_once(
+                page, proxy, hold_restriction_popup=True
+            )
             out.next_clicked = bool(proxy.next_clicked)
             bi.next_clicked = bool(proxy.next_clicked)
             for msg in proxy.warnings:
                 if msg not in out.warnings:
                     out.warnings.append(msg)
+
+            if "plan_restriction" in (proxy.human_gates or []):
+                notice = next(
+                    (m for m in proxy.basic_info_blockers if is_plan_restriction_notice(m)),
+                    "Portal restriction notice",
+                )
+                out.human_action_required = (
+                    f"Portal notice: {notice}. Review it in the live browser, then "
+                    "approve to continue or stop."
+                )
+                if out.human_action_required not in out.warnings:
+                    out.warnings.append(out.human_action_required)
+                _record_out(out, "human.plan_restriction", "observed", "waiting_for_approval")
+                decision = await approvals.wait_for_decision(
+                    "plan_restriction", notice, human_wait_ms
+                )
+                out.human_action_required = None
+                if decision != "approve":
+                    out.errors.append(
+                        "Stopped at portal notice "
+                        + ("(timed out waiting for approval)" if decision == "timeout" else "(operator chose Stop)")
+                        + f": {notice}"
+                    )
+                    out.stopped_at = (
+                        "plan_restriction_timeout" if decision == "timeout" else "plan_restriction_stopped"
+                    )
+                    return out
+                out.warnings.append(f"Operator approved continuing after portal notice: {notice}")
+                await _dismiss_ok_modals(page)
+                if not await _plan_details_step_active(page):
+                    await _wait_for_portal_idle_or_plan_details(
+                        page, timeout_ms=10_000, require_plan_details=True
+                    )
+                if not await _plan_details_step_active(page):
+                    retry = PlanDetailsDiscoveryResult(
+                        success=False, stopped_at="basic_info_next_after_approval"
+                    )
+                    await _click_wizard_next_once(page, retry)
+                ok = bool(await _plan_details_step_active(page))
 
             needs_vm = (
                 "vehicle_modified" in (proxy.human_gates or [])

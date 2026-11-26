@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     # If true (and not headless), wait until the Chromium window is closed manually
     playwright_keep_open_until_closed: bool = False
 
+    # Live browser view: stream the server-side Chromium (Xvfb + x11vnc) into the app.
+    # Off by default. When on, Chromium runs headed on the virtual display.
+    live_view_enabled: bool = False
+    live_vnc_port: int = 5900
+    live_ticket_ttl_seconds: int = 30
+
     @property
     def upload_dir(self) -> Path:
         return self.data_dir / "uploads"

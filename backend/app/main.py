@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import auth_routes, health, jobs
+from app.api import auth_routes, health, jobs, live
 from app.config import get_settings
 from app.db import init_db
 
@@ -46,6 +46,7 @@ def create_app() -> FastAPI:
     application.include_router(health.router)
     application.include_router(auth_routes.router)
     application.include_router(jobs.router)
+    application.include_router(live.router)
     return application
 
 

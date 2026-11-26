@@ -300,7 +300,9 @@ def browser_config_from_settings(settings: Any) -> BrowserSessionConfig:
         storage_file = None
         save_file = None
     return BrowserSessionConfig(
-        headless=bool(getattr(settings, "playwright_headless", True)),
+        # Live view runs Chromium headed on the virtual display (Xvfb).
+        headless=bool(getattr(settings, "playwright_headless", True))
+        and not bool(getattr(settings, "live_view_enabled", False)),
         timeout_ms=int(getattr(settings, "playwright_timeout_ms", 30_000)),
         navigation_timeout_ms=int(
             getattr(settings, "playwright_navigation_timeout_ms", 45_000)

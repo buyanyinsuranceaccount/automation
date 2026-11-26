@@ -26,6 +26,7 @@ Two services from this one repo: `backend` (FastAPI + Playwright) and `frontend`
 | `FIDELITY_PORTAL_LIVE_ENABLED` | `true` |
 | `FIDELITY_VCC_LIVE_VERIFIED` | `false` (set to `true` only after the Buy/VCC steps are verified against the live portal in a supervised test) |
 | `FIDELITY_PORTAL_REUSE_SESSION` | `true` |
+| `LIVE_VIEW_ENABLED` | `true` to stream the server's Chromium into the app (headed on a virtual display); leave unset to keep headless |
 
 `DATA_DIR=/data`, `PLAYWRIGHT_HEADLESS=true` and `CHROMIUM_NO_SANDBOX=1` are already set in the Dockerfile.
 
@@ -42,7 +43,7 @@ Check: open `https://<backend-domain>/health` -> `{"status":"ok", ...}`.
 
 ## Notes
 
-- The portal runs headless on the server; the visible-browser options only work locally.
+- By default the portal runs headless. With `LIVE_VIEW_ENABLED=true` Chromium runs on a virtual display and is shown live in the app (login required; single-use 30-second tickets, origin-checked, one viewer at a time). `CORS_ORIGINS` must contain the exact frontend URL. Uses more RAM/CPU.
 - If the Fidelity portal blocks logins from the hosting provider's IP address,
   the live automation will fail there even though everything else works.
 - Back up the volume before deleting the service.

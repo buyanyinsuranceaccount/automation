@@ -1,5 +1,7 @@
 "use client";
 
+import { ApprovalPrompt } from "@/components/ApprovalPrompt";
+import { LiveBrowserPanel } from "@/components/LiveBrowserPanel";
 import { ReviewEditor } from "@/components/ReviewEditor";
 import {
   WorkflowStepId,
@@ -992,6 +994,9 @@ export function UploadWorkspace() {
               </Alert>
             </div>
           ) : null}
+
+          <ApprovalPrompt active={quoteRunning} />
+          {job ? <LiveBrowserPanel jobId={job.id} active={quoteRunning} /> : null}
 
           {dryRunResult ? (
             <div className="mt-4 space-y-3 rounded-2xl border border-border bg-surface p-4 text-sm">

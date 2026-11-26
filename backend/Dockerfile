@@ -11,11 +11,15 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY requirements.txt .
+# xvfb + x11vnc are only used when LIVE_VIEW_ENABLED=true (live browser view).
 RUN pip install -r requirements.txt \
     && playwright install --with-deps chromium \
+    && apt-get install -y --no-install-recommends xvfb x11vnc \
     && rm -rf /var/lib/apt/lists/*
 
 COPY app ./app
+COPY start.sh ./start.sh
+RUN sed -i 's/\r$//' start.sh && chmod +x start.sh
 
 # Railway injects PORT; mount the persistent volume at /data
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "./start.sh"]

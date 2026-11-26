@@ -67,6 +67,18 @@ def is_vehicle_modified_human_gate(message: str | None) -> bool:
     return bool(message and _HUMAN_GATE_RE.search(message))
 
 
+# Portal restriction notice (e.g. "Only Tpl is applicable for Vehicle Age greater
+# than 15"). Not a failure: the operator decides whether to continue.
+_PLAN_RESTRICTION_RE = re.compile(
+    r"only\s+tpl\s+is\s+applicable|vehicle\s+age\s+greater\s+than",
+    re.I,
+)
+
+
+def is_plan_restriction_notice(message: str | None) -> bool:
+    return bool(message and _PLAN_RESTRICTION_RE.search(message))
+
+
 @dataclass
 class PlanDetailsDiscoveryResult:
     success: bool
@@ -424,7 +436,12 @@ async def _wait_for_portal_idle_or_plan_details(
     }
 
 
-async def _click_wizard_next_once(page: Any, result: PlanDetailsDiscoveryResult) -> bool:
+async def _click_wizard_next_once(
+    page: Any,
+    result: PlanDetailsDiscoveryResult,
+    *,
+    hold_restriction_popup: bool = False,
+) -> bool:
     """Click wizard Next once. Never click Submit/Print/Pay."""
     # Dismiss leftover OK modals first
     for _ in range(3):
@@ -526,6 +543,12 @@ async def _click_wizard_next_once(page: Any, result: PlanDetailsDiscoveryResult)
 
     if alert_msg:
         result.warnings.append(f"Modal after Next: {alert_msg}")
+        if hold_restriction_popup and is_plan_restriction_notice(alert_msg):
+            # Leave the popup open on screen; the caller closes it on approval.
+            if "plan_restriction" not in result.human_gates:
+                result.human_gates.append("plan_restriction")
+            result.basic_info_blockers.append(alert_msg)
+            return False
         # Always pause so the alert is visible in Chromium, then click OK
         await _pause_then_dismiss_ok(page)
 
@@ -540,6 +563,13 @@ async def _click_wizard_next_once(page: Any, result: PlanDetailsDiscoveryResult)
             result.basic_info_blockers.append(alert_msg)
             # Not a fatal error — caller waits for human then continues.
             return False
+
+        if is_plan_restriction_notice(alert_msg):
+            # Human gate: the caller pauses for operator approval. Not an error.
+            if "plan_restriction" not in result.human_gates:
+                result.human_gates.append("plan_restriction")
+            result.basic_info_blockers.append(alert_msg)
+            return bool(await _plan_details_step_active(page))
 
         is_hard = bool(_HARD_PORTAL_BLOCKER_RE.search(alert_msg)) or bool(
             re.search(

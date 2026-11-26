@@ -269,3 +269,29 @@ export async function downloadQuotationPdf(
 export function getApiBase(): string {
   return API_BASE;
 }
+
+/** Live browser view: single-use, short-lived ticket (never put the login token in a URL). */
+export async function createLiveTicket(jobId: string): Promise<{ ticket: string; expires_in: number }> {
+  return request<{ ticket: string; expires_in: number }>("/api/live/ticket", {
+    method: "POST",
+    body: JSON.stringify({ job_id: jobId }),
+  });
+}
+
+export function liveSocketUrl(): string {
+  return `${API_BASE.replace(/^http/, "ws")}/api/live/ws`;
+}
+
+export type PendingApproval = { kind: string; message: string } | null;
+
+export async function getPendingApproval(): Promise<PendingApproval> {
+  const data = await request<{ pending: PendingApproval }>("/api/live/approval");
+  return data.pending;
+}
+
+export async function answerApproval(decision: "approve" | "stop"): Promise<void> {
+  await request("/api/live/approval", {
+    method: "POST",
+    body: JSON.stringify({ decision }),
+  });
+}
