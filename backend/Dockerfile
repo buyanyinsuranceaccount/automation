@@ -1,9 +1,9 @@
-# Backend image for Railway. The Playwright base image already contains
-# Chromium and its system libraries; its version must match requirements.txt.
-FROM mcr.microsoft.com/playwright/python:v1.49.1-jammy
+# Backend image for Railway. Python 3.11 matches the version the app is tested on.
+FROM python:3.11-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     CHROMIUM_NO_SANDBOX=1 \
     PLAYWRIGHT_HEADLESS=true \
     DATA_DIR=/data
@@ -11,7 +11,9 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install -r requirements.txt
+RUN pip install -r requirements.txt \
+    && playwright install --with-deps chromium \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY app ./app
 
