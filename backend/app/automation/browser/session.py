@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -175,6 +176,10 @@ class BrowserSession:
             # Headed runs: taller window so Fidelity forms (FileUpload, etc.) fit.
             if not self.config.headless:
                 launch_kwargs["args"] = ["--window-size=1600,1200"]
+            # Container deployments (e.g. Railway) run Chromium as root, which needs
+            # --no-sandbox. Opt-in only; local runs are unaffected.
+            if os.environ.get("CHROMIUM_NO_SANDBOX") == "1":
+                launch_kwargs["args"] = [*launch_kwargs.get("args", []), "--no-sandbox", "--disable-dev-shm-usage"]
             self._browser = await self._playwright.chromium.launch(**launch_kwargs)
             context_kwargs: dict[str, Any] = {}
             if self.config.headless:
