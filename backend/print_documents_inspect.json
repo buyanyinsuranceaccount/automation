@@ -1,0 +1,15 @@
+{
+  "job_id": "job-print",
+  "inspected_at": "2026-11-15T22:06:49.436335+00:00",
+  "checkboxes": [
+    {
+      "id": "doc1",
+      "label": "Policy Wording",
+      "checked": false
+    }
+  ],
+  "print_control": {
+    "label": "Print Documents",
+    "id": null
+  }
+}

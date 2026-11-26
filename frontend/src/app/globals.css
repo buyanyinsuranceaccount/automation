@@ -1,0 +1,99 @@
+@import "tailwindcss";
+
+:root {
+  --background: #eef2f6;
+  --foreground: #0f1c2e;
+  --surface: #ffffff;
+  --surface-muted: #f7f9fb;
+  --muted: #5a6b7d;
+  --border: #d5dee8;
+  --border-strong: #b8c5d4;
+  --accent: #0b5f6f;
+  --accent-hover: #094d5a;
+  --accent-soft: rgba(11, 95, 111, 0.1);
+  --navy: #132337;
+  --navy-soft: rgba(19, 35, 55, 0.06);
+  --danger: #b42318;
+  --danger-soft: #fef3f2;
+  --success: #067647;
+  --success-soft: #ecfdf3;
+  --warning: #b54708;
+  --warning-soft: #fffaeb;
+  --info: #175cd3;
+  --info-soft: #eff8ff;
+  --ring: rgba(11, 95, 111, 0.28);
+  --shadow-sm: 0 1px 2px rgba(15, 28, 46, 0.05);
+  --shadow-md: 0 8px 24px rgba(15, 28, 46, 0.08);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-muted: var(--surface-muted);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-navy: var(--navy);
+  --color-navy-soft: var(--navy-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --font-sans: var(--font-ibm-plex);
+  --font-display: var(--font-source-serif);
+}
+
+body {
+  background:
+    radial-gradient(ellipse 80% 50% at 0% -10%, rgba(11, 95, 111, 0.12), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 100% 0%, rgba(19, 35, 55, 0.06), transparent 50%),
+    linear-gradient(180deg, #e8eef4 0%, var(--background) 42%);
+  color: var(--foreground);
+  min-height: 100vh;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--navy);
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.35s ease-out both;
+}
+
+.animate-pulse-soft {
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}
