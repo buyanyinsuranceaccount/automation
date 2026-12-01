@@ -12,6 +12,7 @@ import {
 import { confirmReview, saveReview } from "@/lib/api";
 import {
   CUSTOMER_KEYS,
+  AdditionalInsuranceInfo,
   ExtractionResult,
   FIELD_LABELS,
   FieldProvenance,
@@ -25,9 +26,11 @@ import {
   VCC_PORTAL_REQUIRED_DRIVING_LICENCE,
   VCC_VEHICLE_KEYS,
   VEHICLE_KEYS,
+  additionalFieldMissing,
   emptyAdditional,
   payloadFromExtraction,
   planLabelFor,
+  requiredAdditionalFor,
   sharedRequiredFieldsFor,
 } from "@/lib/types";
 import { useEffect, useMemo, useState } from "react";
@@ -389,6 +392,181 @@ export function ReviewEditor({
 
   const additional = { ...emptyAdditional(), ...(payload.additional || {}) };
 
+  type AddKey = keyof AdditionalInsuranceInfo;
+  const requiredAdditionalKeys = requiredAdditionalFor(job.insurance_type);
+  const optionalAdditionalKeys: AddKey[] = (
+    [
+      "first_name",
+      "last_name",
+      "mileage",
+      "vehicle_value",
+      ...(isVcc ? [] : (["registration_region"] as AddKey[])),
+      "gcc_specification",
+      "uae_driving_experience",
+      "home_country_driving_experience",
+      "vehicle_variant",
+      ...(isVcc ? (["agency_repair"] as AddKey[]) : []),
+      "gender",
+      "policyholder_type",
+    ] as AddKey[]
+  ).filter((k) => !requiredAdditionalKeys.includes(k));
+  const requiredAdditionalMissing = requiredAdditionalKeys.filter((k) =>
+    additionalFieldMissing(k, additional),
+  );
+  const requiredAdditionalDone =
+    requiredAdditionalKeys.length - requiredAdditionalMissing.length;
+
+  function setAdd(patch: Partial<AdditionalInsuranceInfo>) {
+    setPayload({ ...payload, additional: { ...additional, ...patch } });
+  }
+
+  function renderAdditionalField(key: AddKey, required: boolean) {
+    const star = required ? " *" : "";
+    const box = "rounded-xl border border-border bg-surface px-3 py-2.5";
+    const yesNo = (value: string | null, empty: string) => (
+      <select
+        value={/^(yes|no)$/i.test(value ?? "") ? (value ?? "").toLowerCase() : ""}
+        onChange={(e) => setAdd({ [key]: e.target.value || null })}
+        className={selectClass}
+      >
+        <option value="">{empty}</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+    );
+    const text = (type: string, extra?: { placeholder?: string; numeric?: boolean }) => (
+      <input
+        type={type}
+        inputMode={extra?.numeric ? "numeric" : undefined}
+        value={(additional[key] as string | null) ?? ""}
+        onChange={(e) =>
+          setAdd({
+            [key]: e.target.value.trim() ? e.target.value : null,
+            ...(key === "first_name" || key === "last_name"
+              ? { name_parts_verified: false }
+              : {}),
+          })
+        }
+        placeholder={extra?.placeholder}
+        className={inputClass}
+      />
+    );
+
+    let control: React.ReactNode;
+    let note: string | null = null;
+    switch (key) {
+      case "phone":
+        control = text("tel");
+        break;
+      case "email":
+        control = text("email");
+        break;
+      case "years_without_claim":
+        control = text("text", { numeric: true });
+        break;
+      case "first_registration_date":
+        control = text("text", { placeholder: "DD/MM/YYYY" });
+        break;
+      case "vehicle_modifications":
+        control = yesNo(additional.vehicle_modifications, "Select");
+        note = "Applied automatically in the portal.";
+        break;
+      case "has_valid_insurance":
+        control = yesNo(additional.has_valid_insurance, "Select");
+        break;
+      case "agency_repair":
+        control = yesNo(additional.agency_repair, "Portal decides");
+        note =
+          "The portal sets this from the first registration date. Only used if it leaves it empty.";
+        break;
+      case "previous_policy_type":
+        control = (
+          <select
+            value={additional.previous_policy_type ?? ""}
+            onChange={(e) => setAdd({ previous_policy_type: e.target.value || null })}
+            className={selectClass}
+          >
+            <option value="">Select</option>
+            <option value="Motor Comprehensive">Motor Comprehensive</option>
+            <option value="Motor Third Party Liability">
+              Motor Third Party Liability
+            </option>
+          </select>
+        );
+        break;
+      case "registration_region":
+        if (isVcc) {
+          control = (
+            <select
+              value={additional.registration_region ?? ""}
+              onChange={(e) => setAdd({ registration_region: e.target.value || null })}
+              className={selectClass}
+            >
+              <option value="">Select emirate</option>
+              {EMIRATES_TO_REGISTER_OPTIONS.map((emirate) => (
+                <option key={emirate} value={emirate}>
+                  {emirate}
+                </option>
+              ))}
+            </select>
+          );
+          note = "Chosen by you. Dubai also needs the licence Traffic Code.";
+        } else {
+          control = text("text");
+        }
+        break;
+      case "gender":
+        control = (
+          <select
+            value={additional.gender ?? ""}
+            onChange={(e) => setAdd({ gender: e.target.value || null })}
+            className={selectClass}
+          >
+            <option value="">Not set</option>
+            <option value="male">Male</option>
+            <option value="female">Female</option>
+            <option value="other">Other</option>
+          </select>
+        );
+        break;
+      case "policyholder_type":
+        control = (
+          <select
+            value={additional.policyholder_type ?? ""}
+            onChange={(e) => setAdd({ policyholder_type: e.target.value || null })}
+            className={selectClass}
+          >
+            <option value="">Not set</option>
+            <option value="individual">Individual</option>
+            <option value="corporate">Corporate</option>
+          </select>
+        );
+        break;
+      case "first_name":
+      case "last_name":
+        control = text("text");
+        note = "Suggested from the full name when empty.";
+        break;
+      default:
+        control = text("text");
+    }
+
+    const label =
+      key === "registration_region" && isVcc
+        ? FIELD_LABELS.emirates_to_register
+        : FIELD_LABELS[key];
+    return (
+      <label key={key} className={box}>
+        <FieldLabel>
+          {label}
+          {star}
+        </FieldLabel>
+        {control}
+        {note ? <p className="mt-1 text-[11px] text-muted">{note}</p> : null}
+      </label>
+    );
+  }
+
   return (
     <Panel>
       <div className="mb-5 border-b border-border pb-4">
@@ -450,305 +628,59 @@ export function ReviewEditor({
         )}
 
         <div className="rounded-2xl border border-border bg-surface-muted/60 p-4 sm:p-5">
-          <h4 className="text-sm font-semibold tracking-tight text-navy">
-            Additional insurance information
-          </h4>
+          <div className="flex items-baseline justify-between gap-3">
+            <h4 className="text-sm font-semibold tracking-tight text-navy">
+              Required information
+            </h4>
+            <span className="text-xs text-muted">
+              {requiredAdditionalDone} of {requiredAdditionalKeys.length} complete
+            </span>
+          </div>
           <p className="mt-1 text-xs text-muted">
-            {isVcc
-              ? "Emirates to register is required. Years without claim, phone, email and gender are needed by Fidelity. Nothing is chosen for you."
-              : "Optional for shared confirmation. Dry-run reports which values each portal still needs. Nothing is auto-selected for coverage."}
+            Needed before a quotation can be generated. Entered by you; nothing is
+            chosen for you.
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-2">
-            {(
-              [
-                ["phone", "tel"],
-                ["email", "email"],
-                ["first_name", "text"],
-                ["last_name", "text"],
-                ["mileage", "text"],
-                ["vehicle_value", "text"],
-                ...(isVcc ? [] : ([["registration_region", "text"]] as const)),
-                ["gcc_specification", "text"],
-                ["uae_driving_experience", "text"],
-                ["home_country_driving_experience", "text"],
-                ["vehicle_variant", "text"],
-              ] as const
-            ).map(([key, type]) => (
-              <label
-                key={key}
-                className="rounded-xl border border-border bg-surface px-3 py-2.5"
-              >
-                <FieldLabel>{FIELD_LABELS[key]}</FieldLabel>
-                <input
-                  type={type}
-                  value={additional[key] ?? ""}
-                  onChange={(e) =>
-                    setPayload({
-                      ...payload,
-                      additional: {
-                        ...additional,
-                        [key]: e.target.value.trim() ? e.target.value : null,
-                        ...(key === "first_name" || key === "last_name"
-                          ? { name_parts_verified: false }
-                          : {}),
-                      },
-                    })
-                  }
-                  className={inputClass}
-                />
-                {key === "first_name" || key === "last_name" ? (
-                  <p className="mt-1 text-[11px] text-muted">
-                    Suggested from full name when empty — not verified until you
-                    confirm below.
-                  </p>
-                ) : null}
-              </label>
-            ))}
+            {requiredAdditionalKeys.map((key) => renderAdditionalField(key, true))}
+          </div>
+        </div>
 
-            {isVcc ? (
-              <>
-                <label
-                  className={`rounded-xl border px-3 py-2.5 ${
-                    emirateMissing
-                      ? "border-red-300 bg-danger-soft"
-                      : "border-border bg-surface"
-                  }`}
-                >
-                  <FieldLabel>{FIELD_LABELS.emirates_to_register} *</FieldLabel>
-                  <select
-                    value={additional.registration_region ?? ""}
-                    onChange={(e) =>
-                      setPayload({
-                        ...payload,
-                        additional: {
-                          ...additional,
-                          registration_region: e.target.value || null,
-                        },
-                      })
-                    }
-                    className={selectClass}
-                  >
-                    <option value="">Select emirate</option>
-                    {EMIRATES_TO_REGISTER_OPTIONS.map((emirate) => (
-                      <option key={emirate} value={emirate}>
-                        {emirate}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="mt-1 text-[11px] text-muted">
-                    Chosen by you — never inferred from documents. Dubai also
-                    needs the licence Traffic Code.
-                  </p>
-                </label>
-
-                <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-                  <FieldLabel>{FIELD_LABELS.first_registration_date} *</FieldLabel>
-                  <input
-                    type="text"
-                    value={additional.first_registration_date ?? ""}
-                    onChange={(e) =>
-                      setPayload({
-                        ...payload,
-                        additional: {
-                          ...additional,
-                          first_registration_date: e.target.value.trim()
-                            ? e.target.value
-                            : null,
-                        },
-                      })
-                    }
-                    placeholder="DD/MM/YYYY"
-                    className={inputClass}
-                  />
-                </label>
-
-                <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-                  <FieldLabel>{FIELD_LABELS.agency_repair}</FieldLabel>
-                  <select
-                    value={additional.agency_repair ?? ""}
-                    onChange={(e) =>
-                      setPayload({
-                        ...payload,
-                        additional: {
-                          ...additional,
-                          agency_repair: e.target.value || null,
-                        },
-                      })
-                    }
-                    className={selectClass}
-                  >
-                    <option value="">Portal decides</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </select>
-                  <p className="mt-1 text-[11px] text-muted">
-                    The portal sets this from the first registration date. Only
-                    used if it leaves it empty.
-                  </p>
-                </label>
-
-                <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-                  <FieldLabel>{FIELD_LABELS.has_valid_insurance} *</FieldLabel>
-                  <select
-                    value={additional.has_valid_insurance ?? ""}
-                    onChange={(e) =>
-                      setPayload({
-                        ...payload,
-                        additional: {
-                          ...additional,
-                          has_valid_insurance: e.target.value || null,
-                        },
-                      })
-                    }
-                    className={selectClass}
-                  >
-                    <option value="">Select</option>
-                    <option value="yes">Yes</option>
-                    <option value="no">No</option>
-                  </select>
-                </label>
-
-                <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-                  <FieldLabel>{FIELD_LABELS.previous_policy_type} *</FieldLabel>
-                  <select
-                    value={additional.previous_policy_type ?? ""}
-                    onChange={(e) =>
-                      setPayload({
-                        ...payload,
-                        additional: {
-                          ...additional,
-                          previous_policy_type: e.target.value || null,
-                        },
-                      })
-                    }
-                    className={selectClass}
-                  >
-                    <option value="">Select</option>
-                    <option value="Motor Comprehensive">Motor Comprehensive</option>
-                    <option value="Motor Third Party Liability">
-                      Motor Third Party Liability
-                    </option>
-                  </select>
-                </label>
-              </>
-            ) : null}
-
-            <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-              <FieldLabel>{FIELD_LABELS.gender}</FieldLabel>
-              <select
-                value={additional.gender ?? ""}
-                onChange={(e) =>
-                  setPayload({
-                    ...payload,
-                    additional: {
-                      ...additional,
-                      gender: e.target.value || null,
-                    },
-                  })
-                }
-                className={selectClass}
-              >
-                <option value="">Not set</option>
-                <option value="male">Male</option>
-                <option value="female">Female</option>
-                <option value="other">Other</option>
-              </select>
-            </label>
-
-            <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-              <FieldLabel>{FIELD_LABELS.policyholder_type}</FieldLabel>
-              <select
-                value={additional.policyholder_type ?? ""}
-                onChange={(e) =>
-                  setPayload({
-                    ...payload,
-                    additional: {
-                      ...additional,
-                      policyholder_type: e.target.value || null,
-                    },
-                  })
-                }
-                className={selectClass}
-              >
-                <option value="">Not set</option>
-                <option value="individual">Individual</option>
-                <option value="corporate">Corporate</option>
-              </select>
-            </label>
-
-
-            <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-              <FieldLabel>
-                {FIELD_LABELS.years_without_claim}
-                {isVcc ? " *" : ""}
-              </FieldLabel>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={additional.years_without_claim ?? ""}
-                onChange={(e) =>
-                  setPayload({
-                    ...payload,
-                    additional: {
-                      ...additional,
-                      years_without_claim: e.target.value.trim()
-                        ? e.target.value.trim()
-                        : null,
-                    },
-                  })
-                }
-                placeholder="Operator-verified only"
-                className={inputClass}
-              />
-            </label>
-
-        <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
-          <FieldLabel>Vehicle modified</FieldLabel>
-          <select
-            value={
-              /^(yes|no)$/i.test(additional.vehicle_modifications ?? "")
-                ? (additional.vehicle_modifications ?? "").toLowerCase()
-                : ""
-            }
-            onChange={(e) =>
-              setPayload({
-                ...payload,
-                additional: {
-                  ...additional,
-                  vehicle_modifications: e.target.value || null,
-                },
-              })
-            }
-            className={selectClass}
-          >
-            <option value="">I will choose in the portal</option>
-            <option value="yes">Yes</option>
-            <option value="no">No</option>
-          </select>
-          <p className="mt-1 text-[11px] text-muted">
-            Only an explicit Yes/No is applied; otherwise the portal asks
-            you to choose.
+        <div className="rounded-2xl border border-border bg-surface-muted/60 p-4 sm:p-5">
+          <h4 className="text-sm font-semibold tracking-tight text-navy">
+            Optional information
+          </h4>
+          <p className="mt-1 text-xs text-muted">
+            Extra details some insurers or vehicles may ask for. Leave blank if not
+            needed.
           </p>
-        </label>
-
+          <div className="mt-4 grid gap-3 sm:grid-cols-2">
+            {optionalAdditionalKeys.map((key) => renderAdditionalField(key, false))}
             <div className="rounded-xl border border-border bg-surface-muted px-3 py-2.5 sm:col-span-2">
               <FieldLabel>Coverage</FieldLabel>
               <p className="mt-1 text-sm font-medium text-navy">
                 {planLabelFor(job.insurance_type)}
               </p>
               <p className="mt-1 text-[11px] text-muted">
-                Selected automatically. Buy → VCC uses Motor Comprehensive
-                Non-High Value; Renewal uses Motor Third Party Liability.
+                Selected automatically. Buy → VCC uses Motor Comprehensive Non-High
+                Value (Third Party Liability when the portal does not offer it);
+                Renewal uses Motor Third Party Liability.
               </p>
             </div>
           </div>
         </div>
       </div>
 
-      {requiredMissing.length > 0 ? (
+      {requiredMissing.length > 0 || requiredAdditionalMissing.length > 0 ? (
         <p className="mt-4 text-xs text-muted">
-          Shared required fields still empty:{" "}
-          {requiredMissing.map((f) => FIELD_LABELS[f] || f).join(", ")}
+          Required fields still empty:{" "}
+          {[
+            ...requiredMissing.filter((f) => f !== "emirates_to_register"),
+            ...requiredAdditionalMissing.map((k) =>
+              k === "registration_region" ? "emirates_to_register" : k,
+            ),
+          ]
+            .map((f) => FIELD_LABELS[f] || f)
+            .join(", ")}
         </p>
       ) : null}
 
@@ -775,7 +707,7 @@ export function ReviewEditor({
             confirming ||
             Boolean(job.extraction_stale) ||
             unresolvedConflicts.length > 0 ||
-            emirateMissing
+            requiredAdditionalMissing.length > 0
           }
         >
           {confirming ? "Confirming…" : "Confirm information"}

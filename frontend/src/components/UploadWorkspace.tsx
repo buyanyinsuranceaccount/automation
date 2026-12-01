@@ -1,6 +1,5 @@
 "use client";
 
-import { ApprovalPrompt } from "@/components/ApprovalPrompt";
 import { LiveBrowserPanel } from "@/components/LiveBrowserPanel";
 import { ReviewEditor } from "@/components/ReviewEditor";
 import {
@@ -505,7 +504,7 @@ export function UploadWorkspace() {
     Boolean(quoteRunning) ||
     Boolean(
       quoteResult?.warnings.some((w) =>
-        /vehicle modified|save as|print|human|manual|close|chromium/i.test(w),
+        /save as|print|human|manual|close|chromium/i.test(w),
       ),
     );
 
@@ -976,15 +975,14 @@ export function UploadWorkspace() {
 
           {quoteRunning || needsHumanAttention ? (
             <div className="mt-4">
-              <Alert tone="warning" title="Operator attention may be required">
+              <Alert tone="warning" title="Quotation in progress">
                 {quoteRunning
-                  ? "Chromium is open for Generate Quotation. Leave the window open. You may need to answer Vehicle Modified (Yes/No) and complete Save As for the PDF."
+                  ? "Generate Quotation is running automatically in the browser. Leave it open. Your review answers, including Vehicle Modified, are applied for you. Only the PDF Save As dialog may need you."
                   : "Check the portal window and the messages below for any human steps."}
               </Alert>
             </div>
           ) : null}
 
-          <ApprovalPrompt active={quoteRunning} />
           {job ? <LiveBrowserPanel jobId={job.id} active={quoteRunning} /> : null}
 
           {dryRunResult ? (

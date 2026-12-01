@@ -435,7 +435,7 @@ export const FIELD_LABELS: Record<string, string> = {
   manufacturing_year: "Manufacturing year",
   registration_date: "Registration date",
   traffic_file_number: "Traffic file number",
-  phone: "Phone",
+  phone: "Mobile number",
   email: "Email",
   mileage: "Mileage",
   vehicle_value: "Vehicle value",
@@ -449,7 +449,7 @@ export const FIELD_LABELS: Record<string, string> = {
   policyholder_type: "Policyholder type",
   registration_region: "Registration region / emirate",
   gcc_specification: "GCC specifications",
-  vehicle_modifications: "Vehicle modifications",
+  vehicle_modifications: "Vehicle modified",
   uae_driving_experience: "UAE driving experience",
   home_country_driving_experience: "Home-country driving experience",
   previous_insurance: "Previous insurance",
@@ -514,8 +514,7 @@ export const VEHICLE_KEYS = [
 export const VCC_KEYS = [
   "vcc_card_number",
   "vcc_declaration_number",
-  "vcc_declaration_date",
-  "vcc_certificate_date",
+  "vcc_declaration_date", // the certificate header date (client rule)
   "vcc_customs_center",
   "vcc_vehicle_type",
   "vcc_color",
@@ -561,6 +560,51 @@ export function sharedRequiredFieldsFor(
   type: InsuranceType | undefined,
 ): readonly string[] {
   return type === "buy_vcc" ? SHARED_REQUIRED_FIELDS_VCC : SHARED_REQUIRED_FIELDS;
+}
+
+/**
+ * Operator-entered fields required before a quotation, per flow. Mirrors
+ * REQUIRED_ADDITIONAL_FIELDS(_VCC) in the backend review schema. Everything else
+ * in the additional section is optional.
+ */
+export const REQUIRED_ADDITIONAL_RENEWAL = [
+  "phone",
+  "email",
+  "years_without_claim",
+  "vehicle_modifications",
+] as const;
+
+export const REQUIRED_ADDITIONAL_VCC = [
+  "phone",
+  "email",
+  "registration_region", // Emirates To Register
+  "first_registration_date",
+  "has_valid_insurance",
+  "previous_policy_type",
+  "years_without_claim",
+  "vehicle_modifications",
+] as const;
+
+export function requiredAdditionalFor(
+  type: InsuranceType | undefined,
+): readonly (keyof AdditionalInsuranceInfo)[] {
+  return type === "buy_vcc" ? REQUIRED_ADDITIONAL_VCC : REQUIRED_ADDITIONAL_RENEWAL;
+}
+
+/** True when a required operator field is still empty (Vehicle modified needs Yes/No). */
+export function additionalFieldMissing(
+  key: keyof AdditionalInsuranceInfo,
+  additional: AdditionalInsuranceInfo,
+): boolean {
+  const raw = additional[key];
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (key === "vehicle_modifications") return !/^(yes|no)$/i.test(value);
+  if (key === "registration_region") {
+    return !EMIRATES_TO_REGISTER_OPTIONS.includes(
+      value as (typeof EMIRATES_TO_REGISTER_OPTIONS)[number],
+    );
+  }
+  return !value;
 }
 
 /** Fidelity "Emirates To Register" options (observed in the client recording). */
