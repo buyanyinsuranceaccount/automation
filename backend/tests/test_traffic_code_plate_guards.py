@@ -178,7 +178,7 @@ def test_mulkiya_labelled_tc_still_wins_over_licence_for_vehicle_field():
     )
 
 
-def test_two_mulkiya_tc_values_still_conflict():
+def test_two_mulkiya_tc_values_resolve_to_first_page():
     a = _doc("a", DocumentCategory.mulkiya)
     b = _doc("b", DocumentCategory.mulkiya)
     result = merge_document_extracted(
@@ -199,8 +199,8 @@ def test_two_mulkiya_tc_values_still_conflict():
         model_name="gpt-5.4-mini",
     )
     by_field = {f.field: f for f in result.fields}
-    assert by_field["traffic_file_number"].issue == "conflict"
-    assert by_field["traffic_file_number"].value is None
+    assert by_field["traffic_file_number"].issue == "none"
+    assert by_field["traffic_file_number"].value == "115003681"
 
 
 def test_vehicle_info_only_mulkiya_side_leaves_plate_and_tc_missing_when_model_null():

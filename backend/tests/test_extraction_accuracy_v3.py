@@ -83,8 +83,9 @@ def test_place_authority_country_do_not_conflict_when_separated():
     by_field = {f.field: f for f in result.fields}
     assert by_field["licence_place_of_issue"].value == "Abu Dhabi"
     assert by_field["licence_place_of_issue"].issue == "none"
-    assert by_field["licence_issuing_authority"].value is None
-    assert by_field["licence_issuing_authority"].issue == "missing"
+    # Issuing authority is filled from place of issue as a fallback.
+    assert by_field["licence_issuing_authority"].value == "Abu Dhabi"
+    assert by_field["licence_issuing_authority"].issue == "none"
     assert not any(
         i.kind == "conflict" and i.field.startswith("licence_") for i in result.issues
     )
@@ -126,7 +127,7 @@ def test_merge_missing_on_one_doc_does_not_conflict_or_poison_clear_value():
         assert by_field[field].source_document_id == "doc-back", field
 
 
-def test_merge_preserves_genuine_uncertainty_when_only_uncertain_sources():
+def test_merge_keeps_uncertain_only_readings_without_flagging():
     front = _doc("doc-front", DocumentCategory.mulkiya_front)
     extraction = DocumentVisionExtraction(
         chassis_number=OptionalText(value="CHS???", uncertain=True),
@@ -137,9 +138,11 @@ def test_merge_preserves_genuine_uncertainty_when_only_uncertain_sources():
         model_name="gpt-4o-mini",
     )
     by_field = {f.field: f for f in result.fields}
-    assert by_field["chassis_number"].issue == "uncertain"
+    # Uncertain readings are kept as values; they are never flagged for review.
+    assert by_field["chassis_number"].issue == "none"
     assert by_field["chassis_number"].value == "CHS???"
-    assert by_field["vehicle_make"].issue == "uncertain"
+    assert by_field["vehicle_make"].issue == "none"
+    assert by_field["vehicle_make"].value == "Toy"
 
 
 def test_clear_value_wins_over_same_value_marked_uncertain_on_other_doc():

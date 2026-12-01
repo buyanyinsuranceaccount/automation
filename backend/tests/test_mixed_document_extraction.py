@@ -158,7 +158,8 @@ def test_mixed_eid_and_licence_uploaded_as_driving_licence():
     assert by_field["emirates_id_number"].value == "784-9999-8888888-1"
     assert by_field["emirates_id_number"].source_category == DocumentCategory.emirates_id
     assert by_field["id_expiry"].value == "2030-01-01"
-    assert by_field["name_en"].source_category == DocumentCategory.driving_licence
+    # Name is an Emirates ID field: the mixed image's name is attributed to Emirates ID.
+    assert by_field["name_en"].source_category == DocumentCategory.emirates_id
 
 
 def test_mulkiya_front_and_back_same_image_preserved():
@@ -231,13 +232,14 @@ def test_uncertain_mixed_identifiers_not_silently_discarded():
     )
     by_field = {f.field: f for f in result.fields}
     assert by_field["emirates_id_number"].value == "784-1111-2222222-3"
-    assert by_field["emirates_id_number"].issue == "uncertain"
+    assert by_field["emirates_id_number"].issue == "none"
     assert by_field["licence_number"].value == "DL?"
-    assert by_field["licence_number"].issue == "uncertain"
+    assert by_field["licence_number"].issue == "none"
     assert by_field["licence_number"].source_category == DocumentCategory.driving_licence
 
 
-def test_conflict_across_separate_docs_still_works():
+def test_conflict_across_separate_docs_auto_resolves_to_eid():
+    """EID vs DL name conflict is auto-resolved — Emirates ID wins, no blocking."""
     eid = _doc("eid", DocumentCategory.emirates_id)
     lic = _doc("lic", DocumentCategory.driving_licence)
     result = merge_document_extracted(
@@ -260,10 +262,14 @@ def test_conflict_across_separate_docs_still_works():
         model_name="gpt-5.4-mini",
     )
     by_field = {f.field: f for f in result.fields}
-    assert by_field["name_en"].issue == "conflict"
-    assert by_field["name_en"].value is None
+    # Auto-resolved to Emirates ID value.
+    assert by_field["name_en"].value == "Jane Doe"
+    assert by_field["name_en"].issue == "none"
+    assert by_field["name_en"].reason == "ok"
     assert by_field["emirates_id_number"].value == "784-0000-0000000-1"
     assert by_field["licence_number"].value == "123456"
+    # Disagreement is never recorded as a conflict issue.
+    assert not [i for i in result.issues if i.kind == "conflict"]
 
 
 def test_provenance_prefers_upload_when_valid_source():

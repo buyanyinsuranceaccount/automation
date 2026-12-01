@@ -51,6 +51,14 @@ DECL_NO = "9876543210123"
 CHASSIS = "ABCDE12345F6789012"
 
 
+@pytest.fixture(autouse=True)
+def _skip_document_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The required-document gate has its own tests (test_required_documents.py)."""
+    import app.services.automation as automation_service
+
+    monkeypatch.setattr(automation_service, "require_uploaded_documents", lambda job: None)
+
+
 def _ot(value: str | None, uncertain: bool = False) -> OptionalText:
     return OptionalText(value=value, uncertain=uncertain)
 
@@ -74,44 +82,72 @@ def _vcc_extraction(**over) -> DocumentVisionExtraction:
 # ---------------------------------------------------------------- OCR helpers
 
 
-def test_declaration_date_is_taken_from_declaration_line_not_header() -> None:
+def test_declaration_date_is_the_header_date_per_client_rule() -> None:
     out = finalize_document_extraction(DC.vcc, _vcc_extraction())
     assert out.vcc_declaration_number.value == DECL_NO  # number only, date split off
-    assert out.vcc_declaration_date.value == "2026-02-11"  # declaration line date
+    assert out.vcc_declaration_date.value == "2026-02-26"  # header Date (client rule)
     assert out.vcc_certificate_date.value == "2026-02-26"  # header kept separately
     assert out.vcc_card_number.value == CARD
     assert out.manufacturing_year.value == "2026"
     assert out.chassis_number.value == CHASSIS
 
 
-def test_header_date_copied_into_declaration_date_is_overridden_by_line_date() -> None:
-    raw = _vcc_extraction(vcc_declaration_date=_ot("2026-02-26"))
+def test_declaration_line_date_never_overrides_header_date() -> None:
+    raw = _vcc_extraction(vcc_declaration_date=_ot("2026-02-11"))
     out = finalize_document_extraction(DC.vcc, raw)
-    assert out.vcc_declaration_date.value == "2026-02-11"
+    assert out.vcc_declaration_date.value == "2026-02-26"
 
 
-def test_declaration_date_equal_to_header_without_line_date_is_flagged_uncertain() -> None:
+def test_declaration_date_equal_to_header_is_kept_when_printed_on_declaration_row() -> None:
     raw = _vcc_extraction(
-        vcc_declaration_number=_ot(DECL_NO),  # no date on the line
+        vcc_declaration_number=_ot(DECL_NO),
         vcc_declaration_date=_ot("26/02/2026"),
     )
     out = finalize_document_extraction(DC.vcc, raw)
     assert out.vcc_declaration_date.value == "2026-02-26"
-    assert out.vcc_declaration_date.uncertain is True
 
 
-def test_declaration_date_is_never_defaulted_from_header() -> None:
+def test_declaration_date_is_always_the_header_date() -> None:
+    # Client rule: the header Date is the declaration date, even when the
+    # Declaration No. row shows a different date.
+    raw = _vcc_extraction(
+        vcc_declaration_number=_ot(DECL_NO),
+        vcc_declaration_date=_ot("01/01/2020"),
+        vcc_certificate_date=_ot("18-NOV-2026"),
+    )
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_declaration_date.value == "2026-11-18"
+
+
+def test_header_only_card_uses_header_date() -> None:
+    raw = _vcc_extraction(vcc_declaration_number=_ot(DECL_NO), vcc_certificate_date=_ot("21/02/2025"))
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_declaration_date.value == "2025-02-21"
+
+
+def test_declaration_date_printed_on_its_own_line_is_kept() -> None:
+    raw = _vcc_extraction(
+        vcc_declaration_number=_ot(DECL_NO),
+        vcc_declaration_date=_ot("21/02/2025"),  # same as header; printed on the declaration row
+        vcc_certificate_date=_ot("21/02/2025"),
+    )
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_declaration_date.value == "2025-02-21"
+
+
+def test_declaration_date_comes_from_header_when_no_line_date() -> None:
     raw = _vcc_extraction(vcc_declaration_number=_ot(DECL_NO))
     out = finalize_document_extraction(DC.vcc, raw)
-    assert out.vcc_declaration_date.value is None
+    assert out.vcc_declaration_date.value == "2026-02-26"
 
 
-def test_card_and_declaration_number_identical_digits_are_flagged() -> None:
+def test_card_and_declaration_number_identical_digits_are_kept_unflagged() -> None:
     raw = _vcc_extraction(
         vcc_card_number=_ot(DECL_NO), vcc_declaration_number=_ot(DECL_NO)
     )
     out = normalize_vcc_extraction(raw)
-    assert out.vcc_card_number.uncertain and out.vcc_declaration_number.uncertain
+    assert out.vcc_card_number.uncertain is False
+    assert out.vcc_declaration_number.uncertain is False
 
 
 def test_vcc_chassis_alone_does_not_register_a_mulkiya() -> None:
@@ -184,7 +220,7 @@ def test_merge_keeps_card_number_declaration_and_dates_separate_with_provenance(
     )
     assert result.vcc.vcc_card_number == CARD
     assert result.vcc.vcc_declaration_number == DECL_NO
-    assert result.vcc.vcc_declaration_date == "2026-02-11"
+    assert result.vcc.vcc_declaration_date == "2026-02-26"  # header date (client rule)
     assert result.vcc.vcc_certificate_date == "2026-02-26"
     assert result.vehicle.chassis_number == CHASSIS
     prov = {f.field: f for f in result.fields}
@@ -203,7 +239,7 @@ def test_renewal_merge_has_no_vcc_fields_or_issues() -> None:
     assert result.vcc.vcc_card_number is None
 
 
-def test_vcc_vs_mulkiya_chassis_disagreement_becomes_a_conflict() -> None:
+def test_vcc_vs_mulkiya_chassis_disagreement_uses_mulkiya_without_conflict() -> None:
     vcc = finalize_document_extraction(DC.vcc, _vcc_extraction())
     mulkiya = DocumentVisionExtraction(
         plate_number=_ot("12345"), chassis_number=_ot("ZZZZZ99999Z9999999")
@@ -216,11 +252,8 @@ def test_vcc_vs_mulkiya_chassis_disagreement_becomes_a_conflict() -> None:
         model_name="m",
         insurance_type=InsuranceType.buy_vcc,
     )
-    conflict = next(
-        i for i in result.issues if i.kind == "conflict" and i.field == "chassis_number"
-    )
-    assert {c.category for c in conflict.candidates} == {DC.vcc, DC.mulkiya}
-    assert result.vehicle.chassis_number is None
+    assert result.vehicle.chassis_number == "ZZZZZ99999Z9999999"
+    assert not [i for i in result.issues if i.kind == "conflict"]
 
 
 # ------------------------------------------------------------ insurance types
@@ -230,7 +263,11 @@ def test_required_documents_exclude_mulkiya_for_vcc() -> None:
     missing = missing_document_categories(InsuranceType.buy_vcc, {DC.emirates_id})
     assert set(missing) == {DC.driving_licence, DC.vcc}
     assert DC.mulkiya not in missing
-    assert missing_document_categories(InsuranceType.renewal, set()) == []
+    assert set(missing_document_categories(InsuranceType.renewal, set())) == {
+        DC.emirates_id,
+        DC.driving_licence,
+        DC.mulkiya,
+    }
 
 
 def test_emirate_options_match_recording_and_normalize() -> None:
@@ -486,7 +523,7 @@ def test_job_defaults_to_renewal_and_stores_selected_type(
 ) -> None:
     default = client.post("/api/jobs", headers=auth_headers).json()
     assert default["insurance_type"] == "renewal"
-    assert default["required_documents"] == []
+    assert set(default["required_documents"]) == {"emirates_id", "driving_licence", "mulkiya"}
     vcc = client.post(
         "/api/jobs", json={"insurance_type": "buy_vcc"}, headers=auth_headers
     ).json()
@@ -563,7 +600,7 @@ def test_vcc_extraction_review_and_confirmation_flow(
     ext = job["extraction"]
     assert ext["vcc"]["vcc_card_number"] == CARD
     assert ext["vcc"]["vcc_declaration_number"] == DECL_NO
-    assert ext["vcc"]["vcc_declaration_date"] == "2026-02-11"
+    assert ext["vcc"]["vcc_declaration_date"] == "2026-02-26"
     assert ext["vcc"]["vcc_certificate_date"] == "2026-02-26"
     assert ext["vehicle"]["chassis_number"] == CHASSIS  # directly from the VCC
     assert ext["vehicle"]["manufacturing_year"] == "2026"
@@ -1248,3 +1285,160 @@ def test_renewal_case_values_carry_an_explicit_vehicle_modified_choice_only() ->
     assert build("no").vehicle_modified_choice == "N"
     assert build(None).vehicle_modified_choice is None
     assert build("maybe").vehicle_modified_choice is None
+
+
+def test_customs_prompt_asks_for_the_emirate_header_line_not_logo_text() -> None:
+    from app.services.extract import _category_extraction_instructions
+
+    prompt = _category_extraction_instructions(DC.vcc)
+    assert "emirate customs line" in prompt
+    assert "Do not take the English logo text" in prompt
+
+
+def test_umm_al_quwain_header_line_maps_to_portal_option() -> None:
+    from app.insurance_types import normalize_customs_center
+
+    assert normalize_customs_center("جمارك أم القيوين") == "Umm Al Quwain Customs"
+
+
+# ---------------------------------------------- customs centre + digit-only fields
+
+
+def test_customs_header_line_wins_over_email() -> None:
+    from app.insurance_types import resolve_customs_center
+
+    assert resolve_customs_center("جمارك دبي", "customs@uaqport.ae") == "Dubai Customs"
+
+
+def test_customs_email_domain_used_when_header_is_logo_text() -> None:
+    from app.insurance_types import resolve_customs_center
+
+    assert resolve_customs_center("UAE Customs", "customs@uaqport.ae") == "Umm Al Quwain Customs"
+    assert resolve_customs_center(None, "Customs@UAQPORT.ae") == "Umm Al Quwain Customs"
+
+
+def test_unknown_email_domain_and_logo_text_fall_back_to_manual() -> None:
+    from app.insurance_types import resolve_customs_center
+
+    assert resolve_customs_center("UAE Customs", "info@unknown-office.ae") is None
+    assert resolve_customs_center("UAE Customs", None) is None
+
+
+def test_customs_resolution_reaches_the_vcc_extraction() -> None:
+    raw = _vcc_extraction(vcc_customs_center=_ot("UAE Customs"))
+    raw.vcc_issuer_email = _ot("customs@uaqport.ae")
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_customs_center.value == "Umm Al Quwain Customs"
+
+
+def test_customs_stays_as_printed_when_nothing_resolves() -> None:
+    raw = _vcc_extraction(vcc_customs_center=_ot("UAE Customs"))
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_customs_center.value == "UAE Customs"
+
+
+def test_digit_only_field_corrects_lookalike_letter() -> None:
+    from app.services.extract import correct_digit_only
+
+    assert correct_digit_only("20261105Z749") == ("202611052749", True)
+    assert correct_digit_only("2O26 1105 2749") == ("202611052749", True)
+
+
+def test_digit_only_field_with_real_letters_is_kept_and_flagged() -> None:
+    from app.services.extract import correct_digit_only
+
+    assert correct_digit_only("12ABX") == ("12ABX", False)
+
+
+def test_declaration_number_correction_reaches_finalized_vcc() -> None:
+    raw = _vcc_extraction(vcc_declaration_number=_ot("20261105Z749"))
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_declaration_number.value == "202611052749"
+    assert out.vcc_declaration_number.uncertain is False
+
+
+def test_non_digit_fields_are_not_touched_by_digit_correction() -> None:
+    raw = _vcc_extraction(vcc_vehicle_type=_ot("FERRARI - 488"))
+    out = finalize_document_extraction(DC.vcc, raw)
+    assert out.vcc_vehicle_type.value == "FERRARI - 488"
+
+
+# ------------------------------------------- VCC plan fallback (Comprehensive → TPL)
+
+
+def _pd_result():
+    from app.automation.fidelity.plan_details_automation import PlanDetailsAutomationResult
+
+    return PlanDetailsAutomationResult(success=False, stopped_at="start")
+
+
+def _fake_select(monkeypatch, outcomes):
+    import app.automation.fidelity.vcc_workflow as vw
+
+    calls = []
+
+    async def fake(page, plan, result):
+        calls.append(plan.key)
+        ok = outcomes[plan.key]
+        if not ok and plan.key == "comprehensive_nhv":
+            result.errors.append(f"Could not click Select Plan for {plan.label}. Refusing.")
+        if not ok and plan.key == "tpl":
+            result.errors.append("Could not click Select Plan for Motor Third Party Liability.")
+        return ok
+
+    monkeypatch.setattr(vw, "_select_plan_in_pane", fake)
+    return calls
+
+
+def test_vcc_falls_back_to_tpl_when_comprehensive_not_offered(monkeypatch) -> None:
+    import asyncio
+
+    import app.automation.fidelity.vcc_workflow as vw
+
+    calls = _fake_select(monkeypatch, {"comprehensive_nhv": False, "tpl": True})
+    plan = vw.resolve_plan_option("comprehensive_nhv")
+    pd = _pd_result()
+    used, ok = asyncio.run(vw._select_vcc_plan_with_fallback(None, plan, pd))
+    assert ok is True
+    assert used.key == "tpl"
+    assert calls == ["comprehensive_nhv", "tpl"]
+    assert not [e for e in pd.errors if "Could not click" in e]
+    assert any("not offered for this vehicle" in w for w in pd.warnings)
+
+
+def test_vcc_keeps_comprehensive_when_available(monkeypatch) -> None:
+    import asyncio
+
+    import app.automation.fidelity.vcc_workflow as vw
+
+    calls = _fake_select(monkeypatch, {"comprehensive_nhv": True, "tpl": True})
+    plan = vw.resolve_plan_option("comprehensive_nhv")
+    used, ok = asyncio.run(vw._select_vcc_plan_with_fallback(None, plan, _pd_result()))
+    assert ok is True and used.key == "comprehensive_nhv"
+    assert calls == ["comprehensive_nhv"]
+
+
+def test_other_plan_failures_do_not_fall_back(monkeypatch) -> None:
+    import asyncio
+
+    import app.automation.fidelity.vcc_workflow as vw
+
+    async def fake(page, plan, result):
+        result.errors.append("After Select Plan, the active card is not Motor Comprehensive.")
+        return False
+
+    monkeypatch.setattr(vw, "_select_plan_in_pane", fake)
+    plan = vw.resolve_plan_option("comprehensive_nhv")
+    used, ok = asyncio.run(vw._select_vcc_plan_with_fallback(None, plan, _pd_result()))
+    assert ok is False and used.key == "comprehensive_nhv"
+
+
+def test_tpl_failure_never_falls_back(monkeypatch) -> None:
+    import asyncio
+
+    import app.automation.fidelity.vcc_workflow as vw
+
+    calls = _fake_select(monkeypatch, {"tpl": False})
+    plan = vw.resolve_plan_option("tpl")
+    used, ok = asyncio.run(vw._select_vcc_plan_with_fallback(None, plan, _pd_result()))
+    assert ok is False and calls == ["tpl"]

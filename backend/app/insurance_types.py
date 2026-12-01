@@ -22,7 +22,11 @@ INSURANCE_TYPE_LABELS: dict[InsuranceType, str] = {
 # (preserved). VCC requires Emirates ID, Driving Licence and VCC; Mulkiya is NOT
 # required (a new vehicle has no registration card yet).
 REQUIRED_DOCUMENT_CATEGORIES: dict[InsuranceType, tuple[DocumentCategory, ...]] = {
-    InsuranceType.renewal: (),
+    InsuranceType.renewal: (
+        DocumentCategory.emirates_id,
+        DocumentCategory.driving_licence,
+        DocumentCategory.mulkiya,
+    ),
     InsuranceType.buy_vcc: (
         DocumentCategory.emirates_id,
         DocumentCategory.driving_licence,
@@ -113,19 +117,48 @@ def missing_document_categories(
     ]
 
 
+def resolve_customs_center(printed: str | None, issuer_email: str | None) -> str | None:
+    """
+    Portal Custom Card Center option for a VCC, or None (manual fallback).
+
+    1. The emirate customs line printed in the header (exact match).
+    2. The issuing office email domain (exact domain match).
+    """
+    from app.automation.fidelity.vcc_selectors import CUSTOMS_CENTER_EMAIL_DOMAINS  # noqa: PLC0415
+
+    option = normalize_customs_center(printed)
+    if option:
+        return option
+    if issuer_email and "@" in issuer_email:
+        domain = issuer_email.rsplit("@", 1)[1].strip().casefold().rstrip(".")
+        return CUSTOMS_CENTER_EMAIL_DOMAINS.get(domain)
+    return None
+
+
 def normalize_customs_center(value: str | None) -> str | None:
     """Map OCR/operator text to a portal Custom Card Center option, else None.
+
+    Exact matches only (English option names, or exact Arabic emirate forms).
+    Anything else returns None so the operator enters it manually.
 
     Accepts "Dubai Customs", "dubai customs", "Dubai" ... Never guesses: text that
     matches none of the portal's observed options returns None (treated as missing).
     """
-    from app.automation.fidelity.vcc_selectors import CUSTOMS_CENTER_OPTIONS  # noqa: PLC0415
+    from app.automation.fidelity.vcc_selectors import (  # noqa: PLC0415
+        CUSTOMS_CENTER_ARABIC_NAMES,
+        CUSTOMS_CENTER_OPTIONS,
+    )
 
     if not value:
         return None
-    key = " ".join(value.split()).strip().casefold()
-    if not key:
+    text = " ".join(value.split()).strip()
+    if not text:
         return None
+    # Exact Arabic forms only: the emirate alone, or "جمارك <emirate>".
+    for arabic, option in CUSTOMS_CENTER_ARABIC_NAMES.items():
+        if text == arabic or text == f"جمارك {arabic}":
+            return option
+    key = text.casefold()
     for option in CUSTOMS_CENTER_OPTIONS:
         full = option.casefold()
         if key == full or key + " customs" == full or key == full.removesuffix(" customs"):

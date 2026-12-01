@@ -18,6 +18,14 @@ from app.config import get_settings
 from app.services.automation import run_fidelity_plan_details
 
 
+@pytest.fixture(autouse=True)
+def _skip_document_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The required-document gate has its own tests (test_required_documents.py)."""
+    import app.services.automation as automation_service
+
+    monkeypatch.setattr(automation_service, "require_uploaded_documents", lambda job: None)
+
+
 def test_default_plan_is_tpl():
     assert DEFAULT_FIDELITY_PLAN_KEY == "tpl"
     plan = resolve_plan_option(None)

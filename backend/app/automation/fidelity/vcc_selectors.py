@@ -54,6 +54,28 @@ CUSTOMS_CENTER_OPTIONS: tuple[str, ...] = (
     "Umm Al Quwain Customs",
 )
 
+# Issuing-office email domains printed on VCC cards -> the option above. Only
+# domains confirmed from a real card are listed; unknown domains map to nothing.
+CUSTOMS_CENTER_EMAIL_DOMAINS: dict[str, str] = {
+    "uaqport.ae": "Umm Al Quwain Customs",
+}
+
+# Arabic emirate names on VCC issuer headers -> the option above. Used only for
+# the issuing customs office ("جمارك <emirate>"), never for other location text.
+CUSTOMS_CENTER_ARABIC_NAMES: dict[str, str] = {
+    "دبي": "Dubai Customs",
+    "أبوظبي": "Abu Dhabi Customs",
+    "ابوظبي": "Abu Dhabi Customs",
+    "أبو ظبي": "Abu Dhabi Customs",
+    "عجمان": "Ajman Customs",
+    "العين": "Al Ain Customs",
+    "الفجيرة": "Fujairah Customs",
+    "الغويفات": "Ghuwaifat Customs",
+    "رأس الخيمة": "Ras Al Khaimah Customs",
+    "الشارقة": "Sharjah Customs",
+    "أم القيوين": "Umm Al Quwain Customs",
+}
+
 # --- Basic Information extras (shared wizard) ---
 FIRST_REGISTRATION_DATE = "#VehRegnDt"
 LICENCE_ISSUE_DATE = "#DriverLicIssDt"

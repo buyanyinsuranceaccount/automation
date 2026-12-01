@@ -357,6 +357,9 @@ def build_review_conflicts(
             continue
         if issue.field not in CRITICAL_CONFLICT_FIELDS:
             continue
+        # Auto-resolved conflicts (reason="ok") do not need operator acknowledgement.
+        if issue.reason == "ok":
+            continue
 
         candidates = [
             ReviewConflictCandidate(

@@ -253,6 +253,13 @@ class DocumentVisionExtraction(BaseModel):
             "authority name. Null if not printed."
         ),
     )
+    vcc_issuer_email: OptionalText = Field(
+        default_factory=OptionalText,
+        description=(
+            "VCC only: the issuing office email printed at the bottom of the card, "
+            "exactly as printed (e.g. customs@uaqport.ae). Null if not printed."
+        ),
+    )
     vcc_vehicle_type: OptionalText = Field(
         default_factory=OptionalText,
         description=(
@@ -368,11 +375,11 @@ _MULKIYA_SOURCES = (
 
 # Categories that can supply each field (used for missing-field explanations)
 FIELD_SOURCE_CATEGORIES: dict[str, tuple[DocumentCategory, ...]] = {
-    "name_en": (DocumentCategory.emirates_id, DocumentCategory.driving_licence),
-    "name_ar": (DocumentCategory.emirates_id, DocumentCategory.driving_licence),
+    "name_en": (DocumentCategory.emirates_id,),
+    "name_ar": (DocumentCategory.emirates_id,),
     "emirates_id_number": (DocumentCategory.emirates_id,),
-    "date_of_birth": (DocumentCategory.emirates_id, DocumentCategory.driving_licence),
-    "nationality": (DocumentCategory.emirates_id, DocumentCategory.driving_licence),
+    "date_of_birth": (DocumentCategory.emirates_id,),
+    "nationality": (DocumentCategory.emirates_id,),
     "id_expiry": (DocumentCategory.emirates_id,),
     "gender": (DocumentCategory.emirates_id,),
     "licence_number": (DocumentCategory.driving_licence,),
@@ -422,6 +429,92 @@ CRITICAL_CONFLICT_FIELDS: frozenset[str] = frozenset(
         "vcc_customs_center",
     }
 )
+
+# ---------------------------------------------------------------------------
+# Auto-resolution priority: when multiple documents disagree on a field,
+# pick the value from the highest-priority source automatically.
+# Earlier entries in the tuple = higher priority.
+# ---------------------------------------------------------------------------
+FIELD_SOURCE_PRIORITY: dict[str, tuple[DocumentCategory, ...]] = {
+    # Person identity — Emirates ID is the only source (required upload).
+    "name_en": (DocumentCategory.emirates_id,),
+    "name_ar": (DocumentCategory.emirates_id,),
+    "date_of_birth": (DocumentCategory.emirates_id,),
+    "nationality": (DocumentCategory.emirates_id,),
+    # Emirates ID exclusive fields — only one source, no conflict possible.
+    "emirates_id_number": (DocumentCategory.emirates_id,),
+    "id_expiry": (DocumentCategory.emirates_id,),
+    "gender": (DocumentCategory.emirates_id,),
+    # Driving Licence exclusive fields.
+    "licence_number": (DocumentCategory.driving_licence,),
+    "licence_issue_date": (DocumentCategory.driving_licence,),
+    "licence_expiry_date": (DocumentCategory.driving_licence,),
+    "licence_place_of_issue": (DocumentCategory.driving_licence,),
+    "licence_issuing_authority": (DocumentCategory.driving_licence,),
+    "licence_traffic_code": (DocumentCategory.driving_licence,),
+    # Vehicle fields — Mulkiya is authoritative; VCC supplies vehicle details
+    # for Buy->VCC jobs where no Mulkiya is uploaded.
+    "chassis_number": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+        DocumentCategory.vcc,
+    ),
+    "vehicle_make": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+        DocumentCategory.vcc,
+    ),
+    "vehicle_model": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+        DocumentCategory.vcc,
+    ),
+    "manufacturing_year": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+        DocumentCategory.vcc,
+    ),
+    # Mulkiya-only vehicle fields.
+    "vehicle_owner": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+    "plate_raw": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+    "plate_number": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+    "plate_code": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+    "registration_place": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+    "registration_date": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+    "traffic_file_number": (
+        DocumentCategory.mulkiya,
+        DocumentCategory.mulkiya_front,
+        DocumentCategory.mulkiya_back,
+    ),
+}
 
 CATEGORY_LABELS: dict[DocumentCategory, str] = {
     DocumentCategory.emirates_id: "Emirates ID",

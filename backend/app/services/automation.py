@@ -45,7 +45,12 @@ from app.automation.schemas import (
     InsurerId,
 )
 from app.config import get_settings
-from app.insurance_types import VCC_DEFAULT_PLAN_KEY
+from app.extraction_schema import MULKIYA_CATEGORIES
+from app.insurance_types import (
+    VCC_DEFAULT_PLAN_KEY,
+    missing_document_categories,
+)
+from app.models import DocumentCategory
 from app.models import InsuranceType, Job, ReviewStatus
 from app.review_schema import ReviewConflict, ReviewPayload, unresolved_conflict_fields
 
@@ -79,12 +84,27 @@ def _release_fidelity_live() -> None:
         pass
 
 
+def require_uploaded_documents(job: Job) -> None:
+    """Block a portal run until the documents this insurance type needs are uploaded."""
+    uploaded = {doc.category for doc in job.documents}
+    if uploaded & MULKIYA_CATEGORIES:
+        uploaded.add(DocumentCategory.mulkiya)
+    missing = missing_document_categories(job.insurance_type, uploaded)
+    if missing:
+        names = ", ".join(cat.value.replace("_", " ") for cat in missing)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Upload the required documents first: {names}.",
+        )
+
+
 def run_automation_dry_run(
     *,
     job: Job,
     insurer: InsurerId,
 ) -> AutomationDryRunResponse:
     """Validate prepared case data against an insurer adapter (no browser)."""
+    require_uploaded_documents(job)
     if job.review is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -163,6 +183,7 @@ async def run_fidelity_basic_info_test(
     operator_username: str,
 ) -> FidelityBasicInfoTestResponse:
     _ = db
+    require_uploaded_documents(job)
     logger.info(
         sanitize_log_message(
             f"Fidelity basic-info test operator={operator_username} job_id={job.id}"
@@ -340,6 +361,7 @@ async def run_fidelity_plan_details(
     operator_username: str,
 ) -> FidelityPlanDetailsResponse:
     _ = db
+    require_uploaded_documents(job)
     logger.info(
         sanitize_log_message(
             f"Fidelity plan-details operator={operator_username} job_id={job.id} "
@@ -754,6 +776,7 @@ async def run_fidelity_generate_quotation(
 ) -> FidelityGenerateQuotationResponse:
     """Customer-facing Generate Quotation — single end-to-end portal run."""
     _ = db
+    require_uploaded_documents(job)
     if job.insurance_type == InsuranceType.buy_vcc:
         return await _run_fidelity_vcc_generate_quotation(
             job=job, body=body, operator_username=operator_username

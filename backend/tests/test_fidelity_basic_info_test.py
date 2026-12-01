@@ -34,6 +34,14 @@ from app.review_schema import ReviewPayload
 from app.services.automation import run_fidelity_basic_info_test
 
 
+@pytest.fixture(autouse=True)
+def _skip_document_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The required-document gate has its own tests (test_required_documents.py)."""
+    import app.services.automation as automation_service
+
+    monkeypatch.setattr(automation_service, "require_uploaded_documents", lambda job: None)
+
+
 def _payload(**overrides) -> ReviewPayload:
     data = {
         "customer": {

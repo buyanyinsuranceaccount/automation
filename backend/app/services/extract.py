@@ -6,7 +6,7 @@ import hashlib
 import logging
 import re
 from collections import defaultdict
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Callable, TypedDict
 
 from fastapi import HTTPException, status
@@ -21,6 +21,7 @@ from app.extraction_schema import (
     CATEGORY_LABELS,
     CUSTOMER_FIELDS,
     FIELD_SOURCE_CATEGORIES,
+    FIELD_SOURCE_PRIORITY,
     LICENCE_FIELDS,
     MANUAL_INPUT_FIELDS,
     MULKIYA_CATEGORIES,
@@ -48,6 +49,12 @@ from app.models import (
     JobExtraction,
     JobStatus,
 )
+from app.services.chassis import (
+    is_valid_vin_format,
+    normalize_chassis,
+    refine_chassis_number,
+)
+from app.services.emirates_id import drop_truncated_names, refine_emirates_id
 from app.services.media import prepare_vision_images
 
 logger = logging.getLogger(__name__)
@@ -526,6 +533,49 @@ _DECLARATION_WITH_DATE = re.compile(
 _FOUR_DIGIT_YEAR = re.compile(r"(?<!\d)((?:19|20)\d{2})(?!\d)")
 
 
+# Arabic emirate names on VCC headers -> portal Custom Card Center option.
+def assess_engine_number(value: str | None) -> tuple[str | None, bool]:
+    """
+    Returns (value, suspicious). Only an explicit "none" mark ('-') clears the
+    value. Unusual readings are kept and flagged for the operator, never
+    dropped, because real engine identifiers vary widely.
+
+    Suspicious: a small decimal (looks like Engine HP, e.g. 3.9), no digit at
+    all, or several letter words (looks like a person's name).
+    """
+    if not value or not value.strip():
+        return None, False
+    text = " ".join(value.split())
+    if text in {"-", "--", "—"}:
+        return None, False
+    if re.fullmatch(r"\d{1,2}(\.\d+)?", text):
+        return text, True
+    if not re.search(r"\d", text):
+        return text, True
+    words = [w for w in text.split() if re.fullmatch(r"[A-Za-z0-9]+", w)]
+    if len(text.split()) >= 2 and sum(1 for w in words if re.search(r"[A-Za-z]{3,}", w)) >= 2:
+        return text, True
+    return text, False
+
+
+_MONTHS = {m: i for i, m in enumerate(
+    ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"], start=1)}
+
+
+def _header_date_iso(value: str | None) -> str | None:
+    """Certificate header date as YYYY-MM-DD: handles 18-NOV-2026 and 21/02/2025 forms."""
+    if not value:
+        return None
+    text = " ".join(value.split())
+    m = re.fullmatch(r"(\d{1,2})[-/ ]([A-Za-z]{3})[-/ ](\d{4})", text)
+    if m and m.group(2).upper() in _MONTHS:
+        try:
+            return date(int(m.group(3)), _MONTHS[m.group(2).upper()], int(m.group(1))).isoformat()
+        except ValueError:
+            return None
+    return normalize_unambiguous_date(text)
+
+
 def normalize_vcc_extraction(
     extraction: DocumentVisionExtraction,
 ) -> DocumentVisionExtraction:
@@ -566,14 +616,27 @@ def normalize_vcc_extraction(
                 value=parsed_line_date, uncertain=decl.uncertain
             )
         elif current != parsed_line_date:
-            data.vcc_declaration_date = OptionalText(value=current, uncertain=True)
+            data.vcc_declaration_date = OptionalText(value=current, uncertain=False)
     elif (
         decl_date.value
         and cert_date.value
         and decl_date.value == cert_date.value
     ):
-        # Same as the header date and not backed by the declaration line.
-        data.vcc_declaration_date = OptionalText(value=decl_date.value, uncertain=True)
+        # Same as the header date: kept. The model is told to read the date from the
+        # Declaration No. row; when the card prints the same date there, it is correct.
+        data.vcc_declaration_date = OptionalText(value=decl_date.value, uncertain=False)
+
+    engine: OptionalText = data.vcc_engine_number or OptionalText()
+    if engine.value:
+        engine_value, suspicious = assess_engine_number(engine.value)
+        data.vcc_engine_number = OptionalText(
+            value=engine_value, uncertain=bool(suspicious or engine.uncertain)
+        )
+
+    # Client rule: the declaration date is always the certificate header Date.
+    header_iso = _header_date_iso(cert_date.value)
+    if header_iso:
+        data.vcc_declaration_date = OptionalText(value=header_iso, uncertain=False)
 
     card: OptionalText = data.vcc_card_number or OptionalText()
     decl_now: OptionalText = data.vcc_declaration_number or OptionalText()
@@ -582,8 +645,8 @@ def normalize_vcc_extraction(
         and decl_now.value
         and _digits_only(card.value) == _digits_only(decl_now.value)
     ):
-        data.vcc_card_number = OptionalText(value=card.value, uncertain=True)
-        data.vcc_declaration_number = OptionalText(value=decl_now.value, uncertain=True)
+        data.vcc_card_number = OptionalText(value=card.value, uncertain=False)
+        data.vcc_declaration_number = OptionalText(value=decl_now.value, uncertain=False)
 
     year: OptionalText = data.manufacturing_year or OptionalText()
     if year.value and not re.fullmatch(r"(?:19|20)\d{2}", year.value.strip()):
@@ -592,6 +655,64 @@ def normalize_vcc_extraction(
             data.manufacturing_year = OptionalText(
                 value=found.group(1), uncertain=year.uncertain
             )
+    return data
+
+
+# Look-alike letters OCR confuses with digits. Used only for number-only fields.
+_DIGIT_LOOKALIKES = str.maketrans({
+    "O": "0", "Q": "0", "D": "0", "I": "1", "L": "1", "Z": "2",
+    "S": "5", "G": "6", "B": "8",
+})
+_DIGIT_ONLY_FIELDS = (
+    "vcc_card_number",
+    "vcc_declaration_number",
+    "licence_number",
+    "licence_traffic_code",
+)
+
+
+def correct_digit_only(value: str | None) -> tuple[str | None, bool]:
+    """
+    Returns (value, ok). A digit-only field with exactly one look-alike letter
+    (e.g. Z for 2) gets it swapped, when the value then becomes all digits.
+    Anything else is returned unchanged with ok=False (kept, flagged).
+    """
+    if not value:
+        return value, True
+    compact = re.sub(r"[\s-]", "", value)
+    if compact.isdigit():
+        return compact, True
+    upper = compact.upper()
+    letters = sum(1 for ch in upper if ch.isalpha())
+    # One look-alike letter is an OCR slip. Several letters means the value is not
+    # a plain digit field, so it is kept as read and flagged.
+    if letters == 1:
+        fixed = upper.translate(_DIGIT_LOOKALIKES)
+        if fixed.isdigit():
+            return fixed, True
+    return value, False
+
+
+def _apply_digit_only_fields(extraction: DocumentVisionExtraction) -> DocumentVisionExtraction:
+    data = extraction.model_copy(deep=True)
+    for name in _DIGIT_ONLY_FIELDS:
+        raw: OptionalText = getattr(data, name, None) or OptionalText()
+        if not raw.value:
+            continue
+        value, ok = correct_digit_only(raw.value)
+        setattr(data, name, OptionalText(value=value, uncertain=bool(raw.uncertain or not ok)))
+    return data
+
+
+def _apply_customs_center(extraction: DocumentVisionExtraction) -> DocumentVisionExtraction:
+    from app.insurance_types import resolve_customs_center  # noqa: PLC0415
+
+    data = extraction.model_copy(deep=True)
+    printed = data.vcc_customs_center.value if data.vcc_customs_center else None
+    email = data.vcc_issuer_email.value if data.vcc_issuer_email else None
+    option = resolve_customs_center(printed, email)
+    if option:
+        data.vcc_customs_center = OptionalText(value=option, uncertain=False)
     return data
 
 
@@ -606,8 +727,10 @@ def finalize_document_extraction(
     coerced = coerce_category_identifier_fields(
         category, gendered, detected_types=detected
     )
+    coerced = _apply_digit_only_fields(coerced)
     if category == DocumentCategory.vcc or DocumentCategory.vcc in detected:
         coerced = normalize_vcc_extraction(coerced)
+        coerced = _apply_customs_center(coerced)
     # Re-detect after coerce in case identifiers moved (e.g. DL traffic code).
     detected_after = detect_evidenced_document_types(coerced)
     if category in MULKIYA_CATEGORIES or DocumentCategory.mulkiya in detected_after:
@@ -626,7 +749,15 @@ def _category_extraction_instructions(category: DocumentCategory) -> str:
     if category == DocumentCategory.emirates_id:
         return (
             base
-            + " Emirates ID: if an explicit Sex / Gender / الجنس value is printed "
+            + " Emirates ID: emirates_id_number is the number beside ID Number / "
+            "رقم الهوية on the front: 15 digits starting with 784 "
+            "(784-YYYY-NNNNNNN-N). Never use the 9-digit Card Number on the back. "
+            "name_en and name_ar: copy the FULL name exactly as printed on the "
+            "front, every part, never shortened. Never take a name from the "
+            "machine-readable lines on the back. "
+            "nationality: the English country name printed after Nationality: on "
+            "the front (e.g. India), never the 3-letter MRZ code. "
+            "If an explicit Sex / Gender / الجنس value is printed "
             "(M/F or Arabic equivalent), put it in gender. Never infer gender from "
             "name, photo, nationality, or unlabelled MRZ characters. "
             "If a Driving Licence is also visible with a licence number / Traffic Code, "
@@ -657,16 +788,23 @@ def _category_extraction_instructions(category: DocumentCategory) -> str:
             "only). "
             "vcc_declaration_number = the number beside Declaration No. "
             "(digits only, without the trailing date). "
-            "vcc_declaration_date = the date printed after the declaration number on "
-            "that SAME line - NOT the header Date. "
-            "vcc_customs_center = the issuing customs center in English as printed "
-            "(e.g. Dubai Customs), not the federal authority name. "
+            "vcc_declaration_date: the application uses the certificate header Date "
+            "(top right) for this value, so leave it null here. "
+            "vcc_issuer_email = the issuing office email printed at the bottom, exactly "
+            "as printed (e.g. customs@uaqport.ae). Null if not printed. "
+            "vcc_customs_center = the emirate customs line printed in the header under "
+            "the emblem, copied exactly: Arabic 'جمارك <emirate>' (e.g. جمارك أم القيوين) "
+            "or English '<Emirate> Customs'. Do not take the English logo text "
+            "('UAE Customs') when an emirate line is printed. Do not translate or map it. "
+            "Null if no emirate line is printed. "
             "chassis_number = value beside Chassis No. (exact string). "
             "vcc_vehicle_type = the full Vehicle Type line as printed. "
             "vehicle_make = the make only when clearly separated in that line (e.g. "
             "NISSAN); vehicle_model = the model name as printed after the make "
             "(e.g. Magnite); leave null if not clearly separable. "
             "manufacturing_year = the 4-digit Model Year only (e.g. 2026). "
+            "vcc_engine_number = only the value beside Engine No.; '-' means none "
+            "(null). Never the Engine HP value or a name. "
             "vcc_color, vcc_engine_number, vcc_origin_country (Origin) "
             "and vcc_importer_owner when printed. "
             "Card No., Declaration No. and chassis are three different numbers - "
@@ -785,6 +923,156 @@ def ensure_document_hash(
     return digest
 
 
+_MULKIYA_LEVEL: frozenset[DocumentCategory] = frozenset(
+    {DocumentCategory.mulkiya, DocumentCategory.mulkiya_front, DocumentCategory.mulkiya_back}
+)
+
+
+def _choose_source(
+    field_name: str,
+    candidates: list[tuple[str, DocumentCategory, str]],
+) -> tuple[str, DocumentCategory, str]:
+    """
+    Pick one (doc_id, category, value) without blocking.
+
+    Walk FIELD_SOURCE_PRIORITY from the top. Within the top level that has a
+    candidate, a valid chassis (VIN format) wins; otherwise document order.
+    Fields with no priority rule use document order.
+    """
+    if len(candidates) == 1:
+        return candidates[0]
+    for rank in FIELD_SOURCE_PRIORITY.get(field_name, ()):
+        level = [
+            c
+            for c in candidates
+            if c[1] == rank or (rank in _MULKIYA_LEVEL and c[1] in _MULKIYA_LEVEL)
+        ]
+        if level:
+            if field_name == "chassis_number":
+                level.sort(key=lambda c: 0 if is_valid_vin_format(normalize_chassis(c[2])) else 1)
+            if field_name in ("name_en", "name_ar"):
+                # A cut-off name (e.g. from the back's MRZ) never beats the full one.
+                complete = set(drop_truncated_names([c[2] for c in level]))
+                level = [c for c in level if c[2] in complete] or level
+            return level[0]
+    return candidates[0]
+
+
+_NAME_FIELDS = ("name_en", "name_ar")
+
+
+def _resolve_name_field(
+    field_name: str,
+    entries: list[tuple[str, DocumentCategory, str, bool]],
+    fields: list[FieldProvenance],
+    issues: list[ExtractionIssue],
+) -> str | None:
+    """
+    Name fields never depend on upload order.
+
+    - Clear (verified front-side) readings are used. If they agree, done.
+    - Otherwise flagged readings (e.g. the back's MRZ name) are prefilled and
+      marked needs_verification, so the operator confirms or corrects them.
+    - Clear readings that disagree are a conflict: no value is chosen and the
+      operator enters it. Nothing is expanded or inferred.
+    """
+    # Only the field's authoritative sources may supply it (names: Emirates ID).
+    allowed = FIELD_SOURCE_PRIORITY.get(field_name, ())
+    if allowed:
+        entries = [e for e in entries if e[1] in allowed]
+    clear = [(d, c, v) for d, c, v, unc in entries if v and not unc]
+    flagged = [(d, c, v) for d, c, v, unc in entries if v and unc]
+    pool = clear or flagged
+    if not pool:
+        reason, detail = _missing_reason_and_detail(field_name, set())
+        fields.append(
+            FieldProvenance(
+                field=field_name, value=None, issue="missing", reason=reason, issue_detail=detail
+            )
+        )
+        issues.append(ExtractionIssue(field=field_name, kind="missing", detail=detail, reason=reason))
+        return None
+    unique: dict[str, tuple[str, DocumentCategory, str]] = {}
+    for doc_id, cat, val in pool:
+        key = comparison_key(field_name, val)
+        existing = unique.get(key)
+        if existing is None or _prefer_equivalent_display(val, existing[2]):
+            unique[key] = (doc_id, cat, val)
+    candidates_list = list(unique.values())
+    doc_id0, cat0, val0 = candidates_list[0]
+
+    if clear and len(candidates_list) == 1:
+        fields.append(
+            FieldProvenance(
+                field=field_name,
+                value=val0,
+                source_document_id=doc_id0,
+                source_category=cat0,
+                issue="none",
+                reason="ok",
+            )
+        )
+        return val0
+
+    if clear:
+        value: str | None = None
+        detail = "Name readings disagree. Confirm or enter the printed full name."
+    elif len(candidates_list) == 1:
+        value = val0
+        detail = "Check this name against the card."
+    else:
+        value = None
+        detail = "Name readings disagree. Confirm or enter the printed full name."
+
+    if field_name == "name_ar":
+        # Arabic has no machine-readable copy to check against. One reading is
+        # accepted without a flag; unresolved disagreement stays blank, unhighlighted.
+        if len(candidates_list) == 1 and value:
+            fields.append(
+                FieldProvenance(
+                    field=field_name,
+                    value=value,
+                    source_document_id=doc_id0,
+                    source_category=cat0,
+                    issue="none",
+                    reason="ok",
+                )
+            )
+            return value
+        fields.append(
+            FieldProvenance(
+                field=field_name, value=None, issue="missing", reason="not_extracted"
+            )
+        )
+        return None
+
+    fields.append(
+        FieldProvenance(
+            field=field_name,
+            value=value,
+            source_document_id=doc_id0,
+            source_category=cat0,
+            issue="conflict" if value is None or len(candidates_list) > 1 else "uncertain",
+            reason="needs_verification",
+            issue_detail=detail,
+        )
+    )
+    issues.append(
+        ExtractionIssue(
+            field=field_name,
+            kind="conflict",
+            detail=detail,
+            reason="needs_verification",
+            document_ids=[d for d, _, _ in candidates_list],
+            candidates=[
+                ConflictCandidate(value=v, document_id=d, category=c)
+                for d, c, v in candidates_list
+            ],
+        )
+    )
+    return value
+
+
 def merge_document_extractions(
     *,
     per_document: list[tuple[Document, DocumentVisionExtraction]],
@@ -856,10 +1144,10 @@ def merge_document_extractions(
             resolved[field_name] = None
             continue
 
-        # Valued entries only participate in conflict detection.
-        # Missing on one document + present on another is not a conflict.
+        # Valued entries only — missing on one doc + present on another is not a conflict.
         distinct: dict[str, tuple[str, DocumentCategory, str]] = {}
-        for doc_id, category, value, _uncertain in entries:
+        # Clear readings first, so an equal value marked uncertain elsewhere never wins.
+        for doc_id, category, value, _uncertain in sorted(entries, key=lambda e: e[3]):
             if not value:
                 continue
             key = comparison_key(field_name, value)
@@ -867,145 +1155,64 @@ def merge_document_extractions(
             if existing is None:
                 distinct[key] = (doc_id, category, value)
             elif _prefer_equivalent_display(value, existing[2]):
-                # Same equivalence class: keep a clearer original spelling + its provenance.
+                # Same equivalence class: keep the longest/clearest spelling.
                 distinct[key] = (doc_id, category, value)
 
-        if len(distinct) > 1:
-            detail_parts = [f"{cat.value}:{val}" for _, cat, val in distinct.values()]
-            detail = (
-                "Needs verification: conflicting values were found — "
-                + "; ".join(detail_parts)
-            )
-            conflict_candidates = [
-                ConflictCandidate(
-                    value=val,
-                    document_id=doc_id,
-                    category=cat,
-                )
-                for doc_id, cat, val in distinct.values()
-            ]
-            doc_ids = [c.document_id for c in conflict_candidates]
+        if not distinct:
+            reason, detail = _missing_reason_and_detail(field_name, categories)
             fields.append(
                 FieldProvenance(
                     field=field_name,
                     value=None,
-                    issue="conflict",
-                    reason="needs_verification",
+                    issue="missing",
+                    reason=reason,
                     issue_detail=detail,
                 )
             )
             issues.append(
-                ExtractionIssue(
-                    field=field_name,
-                    kind="conflict",
-                    detail=detail,
-                    reason="needs_verification",
-                    document_ids=doc_ids,
-                    candidates=conflict_candidates,
-                )
+                ExtractionIssue(field=field_name, kind="missing", detail=detail, reason=reason)
             )
             resolved[field_name] = None
             continue
 
-        if distinct:
-            value_key = next(iter(distinct.keys()))
-            preferred = distinct[value_key]
-            clear_sources = [
-                (doc_id, category, value)
-                for doc_id, category, value, uncertain in entries
-                if value
-                and not uncertain
-                and comparison_key(field_name, value) == value_key
-            ]
-            uncertain_sources = [
-                (doc_id, category, value)
-                for doc_id, category, value, uncertain in entries
-                if value
-                and uncertain
-                and comparison_key(field_name, value) == value_key
-            ]
-            # Prefer a clear reading; do not let another doc's empty/uncertain
-            # flag suppress a clear matching value.
-            if clear_sources:
-                pref_doc, pref_cat, pref_val = preferred
-                if any(
-                    doc_id == pref_doc and value == pref_val
-                    for doc_id, _category, value in clear_sources
-                ):
-                    doc_id, category, value = pref_doc, pref_cat, pref_val
-                else:
-                    doc_id, category, value = clear_sources[0]
-                fields.append(
-                    FieldProvenance(
-                        field=field_name,
-                        value=value,
-                        source_document_id=doc_id,
-                        source_category=category,
-                        issue="none",
-                        reason="ok",
-                    )
-                )
-            else:
-                pref_doc, pref_cat, pref_val = preferred
-                if any(
-                    doc_id == pref_doc and value == pref_val
-                    for doc_id, _category, value in uncertain_sources
-                ):
-                    doc_id, category, value = pref_doc, pref_cat, pref_val
-                else:
-                    doc_id, category, value = uncertain_sources[0]
-                detail = (
-                    "Needs verification: the extracted value is uncertain and should "
-                    "be confirmed before submission."
-                )
-                fields.append(
-                    FieldProvenance(
-                        field=field_name,
-                        value=value,
-                        source_document_id=doc_id,
-                        source_category=category,
-                        issue="uncertain",
-                        reason="needs_verification",
-                        issue_detail=detail,
-                    )
-                )
-                issues.append(
-                    ExtractionIssue(
-                        field=field_name,
-                        kind="uncertain",
-                        detail=detail,
-                        reason="needs_verification",
-                        document_ids=[s[0] for s in uncertain_sources],
-                    )
-                )
-            resolved[field_name] = value
+        # Never block on disagreement or uncertainty: take the highest-priority
+        # source and keep the other readings only as provenance text.
+        if field_name in _NAME_FIELDS:
+            resolved[field_name] = _resolve_name_field(field_name, entries, fields, issues)
             continue
-
-        detail = (
-            "Needs verification: the value was flagged as uncertain and could not be "
-            "read clearly."
-        )
+        readings = list(distinct.values())
+        doc_id, category, value = _choose_source(field_name, readings)
+        detail = None
+        if len(readings) > 1:
+            others = "; ".join(
+                f"{cat.value}:{val}" for _, cat, val in readings if val != value
+            )
+            detail = f"Resolved by source priority ({category.value}). Other readings: {others}"
         fields.append(
             FieldProvenance(
                 field=field_name,
-                value=None,
-                source_document_id=entries[0][0],
-                source_category=entries[0][1],
-                issue="uncertain",
-                reason="needs_verification",
+                value=value,
+                source_document_id=doc_id,
+                source_category=category,
+                issue="none",
+                reason="ok",
                 issue_detail=detail,
             )
         )
-        issues.append(
-            ExtractionIssue(
-                field=field_name,
-                kind="uncertain",
-                detail=detail,
-                reason="needs_verification",
-                document_ids=[e[0] for e in entries],
-            )
-        )
-        resolved[field_name] = None
+        resolved[field_name] = value
+
+    # UAE licences: the issuing authority is the same as the place of issue
+    # (e.g. Dubai). The card's code (e.g. STM113-3026) is not used. Applied for
+    # Renewal and VCC alike, whenever a place of issue is known.
+    if resolved.get("licence_place_of_issue"):
+        resolved["licence_issuing_authority"] = resolved["licence_place_of_issue"]
+        for fp in fields:
+            if fp.field == "licence_issuing_authority":
+                fp.value = resolved["licence_issuing_authority"]
+                fp.issue = "none"
+                fp.reason = "ok"
+                fp.issue_detail = "Same as place of issue (UAE licence rule)."
+                break
 
     return ExtractionOut(
         customer=CustomerFieldsOut(**{k: resolved[k] for k in CUSTOMER_FIELDS}),
@@ -1091,6 +1298,12 @@ def default_openai_extractor(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Extraction model returned invalid structured output",
         )
+    if document.category in MULKIYA_CATEGORIES or document.category == DocumentCategory.vcc:
+        parsed.chassis_number = refine_chassis_number(
+            client, settings.openai_model, images, parsed.chassis_number
+        )
+    if document.category == DocumentCategory.emirates_id:
+        parsed = refine_emirates_id(client, settings.openai_model, images, parsed)
     return parsed
 
 

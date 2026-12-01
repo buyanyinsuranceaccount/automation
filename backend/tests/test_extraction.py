@@ -42,7 +42,7 @@ def _upload_job_with_docs(
     return job_id
 
 
-def test_merge_marks_missing_and_conflicts() -> None:
+def test_merge_marks_missing_and_resolves_source_disagreement() -> None:
     emirates = Document(
         id="doc-eid",
         job_id="job-1",
@@ -70,7 +70,7 @@ def test_merge_marks_missing_and_conflicts() -> None:
         # DOB intentionally missing
     )
     lic_extract = DocumentVisionExtraction(
-        name_en=OptionalText(value="John Doe"),  # conflict with Emirates ID name
+        name_en=OptionalText(value="John Doe"),  # conflicts with Emirates ID name
         licence_number=OptionalText(value="123456"),
     )
 
@@ -86,15 +86,19 @@ def test_merge_marks_missing_and_conflicts() -> None:
     assert by_field["date_of_birth"].issue == "missing"
     assert by_field["date_of_birth"].reason == "not_extracted"
     assert "could not be identified" in (by_field["date_of_birth"].issue_detail or "")
-    assert by_field["name_en"].issue == "conflict"
-    assert by_field["name_en"].reason == "needs_verification"
-    assert by_field["name_en"].value is None
+
+    # name_en: EID vs DL conflict — auto-resolved using Emirates ID as authority.
+    assert by_field["name_en"].value == "Jane Doe"
+    assert by_field["name_en"].issue == "none"
+    assert by_field["name_en"].reason == "ok"
+    assert result.customer.name_en == "Jane Doe"
+
+    # Disagreement never blocks and never creates a conflict issue.
+    assert not [i for i in result.issues if i.kind == "conflict"]
+
     assert by_field["plate_number"].reason == "document_not_uploaded"
     assert "Document not uploaded" in (by_field["plate_number"].issue_detail or "")
     assert result.customer.emirates_id_number == "784-0000-0000000-1"
-    assert result.customer.name_en is None
-    name_issue = next(i for i in result.issues if i.kind == "conflict" and i.field == "name_en")
-    assert {c.value for c in name_issue.candidates} == {"Jane Doe", "John Doe"}
     assert any(i.kind == "missing" and i.field == "date_of_birth" for i in result.issues)
 
 
@@ -118,11 +122,13 @@ def test_merge_flags_uncertain_without_confidence_scores() -> None:
         model_name="gpt-4o-mini",
     )
     by_field = {f.field: f for f in result.fields}
-    assert by_field["plate_number"].issue == "uncertain"
-    assert by_field["plate_number"].reason == "needs_verification"
+    # Uncertain readings are used as-is; no "needs verification" state.
+    assert by_field["plate_number"].issue == "none"
+    assert by_field["plate_number"].reason == "ok"
     assert by_field["plate_number"].value == "A 12345"
-    assert by_field["chassis_number"].issue == "uncertain"
-    assert by_field["chassis_number"].reason == "needs_verification"
+    assert by_field["chassis_number"].issue == "missing"
+    assert by_field["chassis_number"].value is None
+    assert not [i for i in result.issues if i.kind == "uncertain"]
     assert by_field["emirates_id_number"].reason == "document_not_uploaded"
     assert not hasattr(by_field["plate_number"], "confidence")
 

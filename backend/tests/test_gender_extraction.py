@@ -163,7 +163,7 @@ def test_blank_when_no_reliable_gender():
     assert payload.additional.gender is None
 
 
-def test_gender_conflict_between_emirates_id_pages():
+def test_gender_disagreement_between_emirates_id_pages_uses_first_page():
     a = _doc("a", DocumentCategory.emirates_id)
     b = _doc("b", DocumentCategory.emirates_id)
     result = merge_document_extracted(
@@ -180,7 +180,7 @@ def test_gender_conflict_between_emirates_id_pages():
         model_name="gpt-5.4-mini",
     )
     by_field = {f.field: f for f in result.fields}
-    assert by_field["gender"].issue == "conflict"
-    assert by_field["gender"].value is None
-    payload = payload_from_extraction(result)
-    assert payload.additional.gender is None
+    # Disagreement is resolved by source order, never blocked.
+    assert by_field["gender"].issue == "none"
+    assert by_field["gender"].value == "male"
+    assert not [i for i in result.issues if i.kind == "conflict"]

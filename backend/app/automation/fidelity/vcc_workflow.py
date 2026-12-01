@@ -749,6 +749,33 @@ def _write_done_marker(pdf_dir: Path, job_id: str, reading: VccSummaryReading | 
         pass
 
 
+_COMPREHENSIVE_NOT_CLICKABLE = "Could not click Select Plan for"
+
+
+async def _select_vcc_plan_with_fallback(page, plan, pd):
+    """
+    Select the VCC plan. If Motor Comprehensive Non-High Value has no clickable
+    Select Plan card for this vehicle, select Motor Third Party Liability instead
+    and record a warning. Any other failure still stops the run.
+    Returns (plan_used, selected).
+    """
+    if await _select_plan_in_pane(page, plan, pd):
+        return plan, True
+    not_offered = plan.key == "comprehensive_nhv" and any(
+        e.startswith(_COMPREHENSIVE_NOT_CLICKABLE) for e in pd.errors
+    )
+    if not not_offered:
+        return plan, False
+    pd.errors = [e for e in pd.errors if not e.startswith(_COMPREHENSIVE_NOT_CLICKABLE)]
+    fallback = resolve_plan_option("tpl")
+    pd.warnings.append(
+        f"{plan.label} is not offered for this vehicle on the portal; "
+        f"{fallback.label} was selected instead."
+    )
+    pd.plan_key, pd.plan_label = fallback.key, fallback.label
+    return fallback, await _select_plan_in_pane(page, fallback, pd)
+
+
 async def run_vcc_quotation(
     *,
     session: BrowserSession,
@@ -927,7 +954,10 @@ async def run_vcc_quotation(
         await _wait_for_portal_idle_or_plan_details(
             page, timeout_ms=10_000, require_plan_details=False
         )
-        if not await _select_plan_in_pane(page, plan, pd):
+        plan, selected = await _select_vcc_plan_with_fallback(page, plan, pd)
+        if selected:
+            out.plan_key, out.plan_label = plan.key, plan.label
+        if not selected:
             _merge_plan_result(out, pd)
             out.stopped_at = "plan_select_failed"
             return out

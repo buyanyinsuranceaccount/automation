@@ -15,7 +15,7 @@ Field sources (confirmed):
 - Emirates ID + DOB: Emirates ID
 - Place of registration, plate code/number, Dubai TCF: Mulkiya Front
 - Assured Name: vehicle Owner on Mulkiya Front
-- Nationality: Driving Licence (conflict review if documents disagree)
+- Nationality: Emirates ID
 - Chassis/VIN: Mulkiya Back
 - Mobile/email, gender, years without claim: operator/verified
 - Plan selection: explicit only — never assume coverage/add-ons
@@ -150,8 +150,7 @@ FIDELITY_FIELD_MAPPINGS: tuple[FieldMappingDefinition, ...] = (
         verification=MappingVerification.requires_portal_verification,
         required_for_live=True,
         notes=(
-            "Prefer Driving Licence nationality; existing OCR conflict review applies "
-            "when Emirates ID disagrees."
+            "Source: Emirates ID (same as name and date of birth)."
         ),
     ),
     FieldMappingDefinition(

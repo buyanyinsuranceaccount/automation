@@ -79,7 +79,8 @@ def _full_payload(**vehicle_overrides) -> dict:
     }
 
 
-def test_merge_two_mulkiya_docs_and_conflict_candidates():
+def test_merge_two_mulkiya_docs_resolves_without_blocking():
+    """Two Mulkiya pages disagree: no blocking; the first page in order is used."""
     front = _doc("doc-a", DocumentCategory.mulkiya)
     back = _doc("doc-b", DocumentCategory.mulkiya)
     result = merge_document_extracted(
@@ -102,48 +103,87 @@ def test_merge_two_mulkiya_docs_and_conflict_candidates():
         model_name="gpt-4o",
     )
     by_field = {f.field: f for f in result.fields}
-    assert by_field["traffic_file_number"].issue == "conflict"
-    assert by_field["traffic_file_number"].value is None
+    assert by_field["traffic_file_number"].value == "115003681"
+    assert by_field["traffic_file_number"].issue == "none"
     assert by_field["plate_number"].value == "12345"
     assert by_field["chassis_number"].value == "CHS123"
-
-    issue = next(i for i in result.issues if i.field == "traffic_file_number")
-    assert issue.kind == "conflict"
-    values = {c.value for c in issue.candidates}
-    assert values == {"115003681", "8009090"}
-    assert {c.document_id for c in issue.candidates} == {"doc-a", "doc-b"}
-
-
-def test_build_review_conflicts_surfaces_critical_source_conflict():
-    front = _doc("doc-a", DocumentCategory.mulkiya)
-    back = _doc("doc-b", DocumentCategory.mulkiya_back)
-    extraction = merge_document_extracted(
+    assert [i for i in result.issues if i.kind == "conflict"] == []
+def test_merge_eid_vs_licence_name_uses_emirates_id_only():
+    """Name, DOB and nationality come from Emirates ID only; licence never overrides."""
+    eid = _doc("doc-eid", DocumentCategory.emirates_id)
+    lic = _doc("doc-lic", DocumentCategory.driving_licence)
+    result = merge_document_extracted(
         per_document=[
             (
-                front,
+                eid,
                 DocumentVisionExtraction(
-                    traffic_file_number=OptionalText(value="115003681"),
+                    name_en=OptionalText(value="Jane Doe"),
+                    emirates_id_number=OptionalText(value="784-0000-0000000-1"),
                 ),
             ),
             (
-                back,
+                lic,
                 DocumentVisionExtraction(
-                    traffic_file_number=OptionalText(value="8009090"),
+                    name_en=OptionalText(value="John Doe"),
+                    licence_number=OptionalText(value="123456"),
                 ),
             ),
         ],
         model_name="gpt-4o",
     )
+    by_field = {f.field: f for f in result.fields}
+    assert by_field["name_en"].value == "Jane Doe"
+    assert by_field["name_en"].source_category == DocumentCategory.emirates_id
+    assert by_field["name_en"].issue == "none"
+    assert by_field["name_en"].reason == "ok"
+    assert [i for i in result.issues if i.kind == "conflict"] == []
+def test_build_review_conflicts_never_blocks_two_mulkiya_pages():
+    """Source disagreement no longer creates a review blocker."""
+    front = _doc("doc-a", DocumentCategory.mulkiya)
+    back = _doc("doc-b", DocumentCategory.mulkiya_back)
+    extraction = merge_document_extracted(
+        per_document=[
+            (front, DocumentVisionExtraction(traffic_file_number=OptionalText(value="115003681"))),
+            (back, DocumentVisionExtraction(traffic_file_number=OptionalText(value="8009090"))),
+        ],
+        model_name="gpt-4o",
+    )
     payload = ReviewPayload()
     conflicts = build_review_conflicts(extraction, payload)
-    assert len(conflicts) == 1
-    conflict = conflicts[0]
-    assert conflict.field == "traffic_file_number"
-    assert conflict.kind == "source_conflict"
-    assert conflict.critical is True
-    assert conflict.acknowledged is False
-    assert {c.value for c in conflict.candidates} == {"115003681", "8009090"}
-    assert unresolved_conflict_fields(conflicts, payload) == ["traffic_file_number"]
+    assert conflicts == []
+    assert unresolved_conflict_fields(conflicts, payload) == []
+def test_build_review_conflicts_auto_resolved_eid_name_is_not_blocking():
+    """EID vs DL name conflict is auto-resolved — build_review_conflicts produces no blocker."""
+    eid = _doc("doc-eid", DocumentCategory.emirates_id)
+    lic = _doc("doc-lic", DocumentCategory.driving_licence)
+    extraction = merge_document_extracted(
+        per_document=[
+            (
+                eid,
+                DocumentVisionExtraction(
+                    name_en=OptionalText(value="Sara Ahmed"),
+                    emirates_id_number=OptionalText(value="784-1111-2222222-3"),
+                ),
+            ),
+            (
+                lic,
+                DocumentVisionExtraction(
+                    name_en=OptionalText(value="Sara Ahmed Mismatch"),
+                    licence_number=OptionalText(value="DL123"),
+                ),
+            ),
+        ],
+        model_name="gpt-4o",
+    )
+    # Auto-resolved: value present, no blocking conflict.
+    by_field = {f.field: f for f in extraction.fields}
+    assert by_field["name_en"].value == "Sara Ahmed"
+    assert by_field["name_en"].issue == "none"
+
+    payload = ReviewPayload()
+    conflicts = build_review_conflicts(extraction, payload)
+    conflict_fields = {c.field for c in conflicts}
+    assert "name_en" not in conflict_fields
 
 
 def test_upload_mulkiya_category_and_legacy_still_accepted(
@@ -238,99 +278,5 @@ def conflicted_job(client: TestClient, auth_headers: dict[str, str], monkeypatch
     return extracted.json()
 
 
-def test_confirm_blocked_until_critical_source_conflict_resolved(
-    client: TestClient,
-    auth_headers: dict[str, str],
-    conflicted_job: dict,
-):
-    job_id = conflicted_job["id"]
-    review = conflicted_job["review"]
-    assert review is not None
-    conflict_fields = {c["field"] for c in review["conflicts"]}
-    assert "traffic_file_number" in conflict_fields
-    tc_conflict = next(
-        c for c in review["conflicts"] if c["field"] == "traffic_file_number"
-    )
-    assert tc_conflict["kind"] == "source_conflict"
-    assert tc_conflict["critical"] is True
-    assert len(tc_conflict["candidates"]) == 2
-
-    payload = _full_payload()
-    blocked = client.post(
-        f"/api/jobs/{job_id}/review/confirm",
-        headers=auth_headers,
-        json={"payload": payload, "acknowledged_fields": []},
-    )
-    assert blocked.status_code == 400
-    assert "traffic_file_number" in blocked.json()["detail"]["unresolved_conflicts"]
-
-    # Ack alone without a value still blocks
-    still_blocked = client.post(
-        f"/api/jobs/{job_id}/review/confirm",
-        headers=auth_headers,
-        json={
-            "payload": payload,
-            "acknowledged_fields": ["traffic_file_number"],
-        },
-    )
-    assert still_blocked.status_code == 400
-
-    chosen = next(c["value"] for c in tc_conflict["candidates"])
-    payload = _full_payload(traffic_file_number=chosen)
-    confirmed = client.post(
-        f"/api/jobs/{job_id}/review/confirm",
-        headers=auth_headers,
-        json={
-            "payload": payload,
-            "acknowledged_fields": ["traffic_file_number"],
-        },
-    )
-    assert confirmed.status_code == 200, confirmed.text
-    body = confirmed.json()
-    assert body["review"]["status"] == "confirmed"
-    assert body["review"]["payload"]["vehicle"]["traffic_file_number"] == chosen
 
 
-def test_document_change_clears_conflict_acknowledgements(
-    client: TestClient,
-    auth_headers: dict[str, str],
-    conflicted_job: dict,
-):
-    job_id = conflicted_job["id"]
-    review = conflicted_job["review"]
-    tc_conflict = next(
-        c for c in review["conflicts"] if c["field"] == "traffic_file_number"
-    )
-    chosen = tc_conflict["candidates"][0]["value"]
-    payload = _full_payload(traffic_file_number=chosen)
-
-    saved = client.put(
-        f"/api/jobs/{job_id}/review",
-        headers=auth_headers,
-        json={
-            "payload": payload,
-            "acknowledged_fields": ["traffic_file_number"],
-        },
-    )
-    assert saved.status_code == 200
-    assert any(
-        c["field"] == "traffic_file_number" and c["acknowledged"]
-        for c in saved.json()["review"]["conflicts"]
-    )
-
-    added = client.post(
-        f"/api/jobs/{job_id}/documents",
-        headers=auth_headers,
-        files=[
-            ("files", ("extra.png", _png_bytes((180, 180, 180)), "image/png")),
-            ("categories", (None, "other")),
-        ],
-    )
-    assert added.status_code == 201, added.text
-
-    refreshed = client.get(f"/api/jobs/{job_id}", headers=auth_headers).json()
-    assert refreshed["review"]["status"] == "draft"
-    assert any(
-        c["field"] == "traffic_file_number" and not c["acknowledged"]
-        for c in refreshed["review"]["conflicts"]
-    )
