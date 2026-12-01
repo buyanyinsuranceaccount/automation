@@ -72,7 +72,9 @@ def _full_payload(**overrides) -> dict:
         },
         "additional": {
             "phone": "0500000000",
-            "email": None,
+            "email": "ops@example.test",
+            "years_without_claim": "2",
+            "vehicle_modifications": "no",
             "mileage": None,
             "vehicle_value": "85000",
             "accident_history": "None",
@@ -85,7 +87,7 @@ def _full_payload(**overrides) -> dict:
             "policyholder_type": "individual",
             "registration_region": "Dubai",
             "gcc_specification": "GCC",
-            "vehicle_modifications": "None",
+            "vehicle_modifications": "no",
             "uae_driving_experience": "5 years",
             "home_country_driving_experience": None,
             "previous_insurance": "None",
@@ -242,8 +244,6 @@ def test_dry_run_reports_missing_required_case_fields(
 ):
     job_id = extracted_job["id"]
     incomplete = _full_payload()
-    incomplete["additional"]["phone"] = None
-    incomplete["additional"]["years_without_claim"] = None
     incomplete["additional"]["claims_history"] = None
     incomplete["additional"]["coverage_preference"] = None
 
@@ -262,11 +262,7 @@ def test_dry_run_reports_missing_required_case_fields(
     assert response.status_code == 200
     validation = response.json()["validation"]
     missing_ids = {m["mapping_id"] for m in validation["missing_required"]}
-    assert "fu.customer.phone" in missing_ids
-    assert "fu.declarations.years_without_claim" in missing_ids
     assert "fu.coverage.selection" in missing_ids
-    manual_ids = {m["mapping_id"] for m in validation["manual_input_required"]}
-    assert "fu.customer.phone" in manual_ids
     assert validation["ready_for_live_automation"] is False
 
 
@@ -480,7 +476,9 @@ def test_shared_confirm_does_not_require_new_additional_fields(
     minimal = _full_payload()
     minimal["additional"] = {
         "phone": "0500000000",
-        "email": None,
+        "email": "ops@example.test",
+        "years_without_claim": "2",
+        "vehicle_modifications": "no",
         "mileage": None,
         "vehicle_value": None,
         "accident_history": "None",

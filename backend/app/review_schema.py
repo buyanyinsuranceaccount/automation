@@ -57,8 +57,33 @@ SHARED_REQUIRED_FIELDS_VCC: tuple[str, ...] = (
     "vcc_declaration_date",
     "vcc_customs_center",
 )
+# Operator-entered fields (AdditionalInsuranceInfo attributes) required before a
+# quotation, per flow. Everything else in the additional section is optional.
+REQUIRED_ADDITIONAL_FIELDS: tuple[str, ...] = (
+    "phone",
+    "email",
+    "years_without_claim",
+    "vehicle_modifications",  # "Vehicle modified" Yes / No
+)
+REQUIRED_ADDITIONAL_FIELDS_VCC: tuple[str, ...] = (
+    "phone",
+    "email",
+    "first_registration_date",
+    "has_valid_insurance",
+    "previous_policy_type",
+    "years_without_claim",
+    "vehicle_modifications",  # "Vehicle modified" Yes / No
+)
 # Pseudo-field reported when the operator has not picked Emirates To Register.
 EMIRATES_TO_REGISTER_FIELD = "emirates_to_register"
+
+
+def required_additional_fields(
+    insurance_type: "InsuranceType | str | None" = None,
+) -> tuple[str, ...]:
+    if coerce_insurance_type(insurance_type) == InsuranceType.buy_vcc:
+        return REQUIRED_ADDITIONAL_FIELDS_VCC
+    return REQUIRED_ADDITIONAL_FIELDS
 
 
 class AdditionalInsuranceInfo(BaseModel):
@@ -311,6 +336,12 @@ def validate_shared_schema(
     missing: list[str] = []
     for field in shared_required_fields(kind):
         if not get_nested_value(payload, field):
+            missing.append(field)
+    for field in required_additional_fields(kind):
+        value = _norm(getattr(payload.additional, field, None))
+        if field == "vehicle_modifications":
+            value = value if value and value.casefold() in {"yes", "no"} else None
+        if not value:
             missing.append(field)
     if kind == InsuranceType.buy_vcc:
         if not normalize_emirate_option(payload.additional.registration_region):

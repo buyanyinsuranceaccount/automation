@@ -69,6 +69,7 @@ def _payload(**overrides) -> ReviewPayload:
             "gender": "female",
             "registration_region": "Dubai",
             "years_without_claim": "2",
+            "vehicle_modifications": "no",
             "coverage_preference": "Motor Third Party Liability",
         },
     }

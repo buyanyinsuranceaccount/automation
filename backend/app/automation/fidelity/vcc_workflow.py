@@ -918,7 +918,10 @@ async def run_vcc_quotation(
         if needs_vm and not await _plan_details_step_active(page):
             # No explicit operator Yes/No → the operator chooses in Chromium.
             if not await _resolve_vehicle_modified_and_advance(
-                page, pd, timeout_ms=human_wait_ms
+                page,
+                pd,
+                choice=values.vehicle_modified_choice,
+                timeout_ms=human_wait_ms
             ):
                 _merge_plan_result(out, pd)
                 out.stopped_at = "vehicle_modified_failed"

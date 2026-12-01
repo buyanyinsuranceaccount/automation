@@ -274,6 +274,8 @@ def prepare_basic_info_case_values(payload: ReviewPayload) -> FidelityBasicInfoC
         ("gender", values.gender_label),
         ("chassis_number", values.chassis),
         ("years_without_claim", values.years_without_claim_option),
+        # Applied by the automation; the portal is never left waiting for a person.
+        ("vehicle_modified", values.vehicle_modified_choice),
     ]
     if needs_tcf:
         required_checks.append(("dubai_tcf", values.dubai_tcf))
@@ -443,6 +445,8 @@ def prepare_vcc_case_values(payload: ReviewPayload) -> FidelityVccCaseValues:
         ("gender", values.gender_label),
         ("chassis_number", values.chassis),
         ("years_without_claim", values.years_without_claim_option),
+        # Applied by the automation; the portal is never left waiting for a person.
+        ("vehicle_modified", values.vehicle_modified_choice),
         # Mandatory (red) on the portal's Basic Information page.
         ("first_registration_date", values.first_registration_date),
         ("licence_issue_date", values.licence_issue_date),

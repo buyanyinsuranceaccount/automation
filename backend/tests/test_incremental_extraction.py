@@ -406,7 +406,9 @@ def test_reextract_flags_review_conflicts_and_clears_confirmation(
         },
         "additional": {
             "phone": "0500000000",
-            "email": None,
+            "email": "ops@example.test",
+            "years_without_claim": "2",
+            "vehicle_modifications": "no",
             "mileage": None,
             "vehicle_value": None,
             "accident_history": None,

@@ -67,7 +67,9 @@ def _full_payload(**overrides) -> dict:
         },
         "additional": {
             "phone": "0500000000",
-            "email": None,
+            "email": "ops@example.test",
+            "years_without_claim": "2",
+            "vehicle_modifications": "no",
             "mileage": None,
             "vehicle_value": None,
             "accident_history": None,
@@ -169,7 +171,12 @@ def test_confirm_allows_missing_make_model_when_other_shared_present():
             vehicle_make=None,
             vehicle_model=None,
         ),
-        additional=AdditionalInsuranceInfo(),
+        additional=AdditionalInsuranceInfo(
+            phone="0500000000",
+            email="ops@example.test",
+            years_without_claim="2",
+            vehicle_modifications="no",
+        ),
     )
     assert validate_shared_schema(payload) == []
 

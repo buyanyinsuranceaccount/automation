@@ -160,6 +160,7 @@ async def test_plan_details_mocked_success_shape(monkeypatch: pytest.MonkeyPatch
                 "gender": "female",
                 "registration_region": "Dubai",
                 "years_without_claim": "0",
+                "vehicle_modifications": "no",
                 "coverage_preference": "Motor Third Party Liability",
             },
         }

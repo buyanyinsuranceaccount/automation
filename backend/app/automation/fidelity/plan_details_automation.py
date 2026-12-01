@@ -45,14 +45,12 @@ from app.automation.fidelity.plan_catalog import (
     plan_key_from_coverage_preference,
     resolve_plan_option,
 )
-from app.automation.fidelity import approvals
 from app.automation.fidelity.plan_details_discovery import (
     PlanDetailsDiscoveryResult,
     _click_wizard_next_once,
     _plan_details_step_active,
     _portal_busy_overlay_visible,
     _wait_for_portal_idle_or_plan_details,
-    is_plan_restriction_notice,
     is_vehicle_modified_human_gate,
 )
 
@@ -577,12 +575,13 @@ async def _resolve_vehicle_modified_and_advance(
     page: Any,
     result: PlanDetailsAutomationResult,
     *,
+    choice: str | None = None,
     timeout_ms: int = _HUMAN_WAIT_DEFAULT_MS,
 ) -> bool:
     """
-    Wait for operator to select Vehicle Modified Yes or No, then click Next.
-
-    Does not auto-select Yes/No. Continues the same run once a choice is detected.
+    Apply the Vehicle Modified Yes/No saved in the review form, click Next, and
+    continue. Never waits for a person. Without a saved choice the run stops with
+    a clear message (the form requires it before confirmation).
     """
     if await _plan_details_step_active(page):
         result.plan_details_reached = True
@@ -590,16 +589,20 @@ async def _resolve_vehicle_modified_and_advance(
         _strip_vehicle_modified_failures(result)
         return True
 
-    result.human_action_required = (
-        "Vehicle Modified is required. In Chromium select Yes or No — "
-        "automation will detect your choice, click Next, and continue."
-    )
-    if result.human_action_required not in result.warnings:
-        result.warnings.append(result.human_action_required)
-    _record_out(result, "human.vehicle_modified", "observed", "waiting_for_operator_choice")
+    if choice not in ("Y", "N"):
+        result.errors.append(
+            "Vehicle Modified is required. Set Yes or No in the review form "
+            "before generating a quotation."
+        )
+        result.blockers.append("vehicle_modified_required")
+        _record_out(result, "basic.vehicle_modified", "error", "no_saved_choice")
+        return False
+
+    label = "Yes" if choice == "Y" else "No"
+    css = sel.VEHICLE_MODIFIED_YES_CSS if choice == "Y" else sel.VEHICLE_MODIFIED_NO_CSS
     await _scroll_vehicle_modified_into_view(page)
 
-    # Dismiss the mandatory validation popup so the operator can click the radios.
+    # Close the portal's "Vehicle Modified is mandatory" popup so the radio can be set.
     try:
         if await _modal_or_error_visible(page):
             msg = await _read_swal_message(page)
@@ -611,55 +614,20 @@ async def _resolve_vehicle_modified_and_advance(
     except Exception:  # noqa: BLE001
         pass
 
-    choice: str | None = None
-    stepped = 0
-    while stepped < timeout_ms:
-        if await _plan_details_step_active(page):
-            result.plan_details_reached = True
-            result.human_action_required = None
-            _strip_vehicle_modified_failures(result)
-            return True
-
-        choice = await _read_vehicle_modified_choice(page)
-        if choice in ("Y", "N"):
-            break
-
-        try:
-            if await _modal_or_error_visible(page):
-                msg = await _read_swal_message(page)
-                if is_vehicle_modified_human_gate(msg):
-                    await _pause_then_dismiss_ok(page, pause_ms=500)
-                    await _scroll_vehicle_modified_into_view(page)
-                elif msg and not re.search(
-                    r"submit|print|pay|chassis.+tcf|already\s+exist",
-                    msg or "",
-                    re.I,
-                ):
-                    await _pause_then_dismiss_ok(page, pause_ms=500)
-        except Exception:  # noqa: BLE001
-            pass
-
-        await page.wait_for_timeout(1000)
-        stepped += 1000
-
-    if choice not in ("Y", "N"):
+    try:
+        await page.locator(css).first.check(timeout=5000)
+    except Exception as exc:  # noqa: BLE001
         result.errors.append(
-            "Timed out waiting for operator to select Vehicle Modified Yes or No."
+            f"Could not apply Vehicle Modified={label} on the portal ({type(exc).__name__})."
         )
-        result.blockers.append(
-            result.human_action_required or "vehicle_modified_required"
-        )
-        _record_out(result, "human.vehicle_modified", "error", "timeout_no_choice")
+        _record_out(result, "basic.vehicle_modified", "error", "apply_failed")
         return False
 
-    label = "Yes" if choice == "Y" else "No"
-    _record_out(result, "basic.vehicle_modified", "observed", f"operator_selected={label}")
-    result.warnings.append(
-        f"Vehicle Modified selected by operator: {label}. Clicking Next to continue."
-    )
+    _record_out(result, "basic.vehicle_modified", "filled", f"saved_choice={label.lower()}")
+    result.warnings.append(f"Vehicle Modified applied from the review form: {label}.")
     result.human_action_required = None
 
-    proxy = PlanDetailsDiscoveryResult(success=False, stopped_at="vm_operator_next")
+    proxy = PlanDetailsDiscoveryResult(success=False, stopped_at="vm_saved_choice_next")
     await _click_wizard_next_once(page, proxy)
     result.next_clicked = result.next_clicked or proxy.next_clicked
 
@@ -671,19 +639,18 @@ async def _resolve_vehicle_modified_and_advance(
                 result,
                 "wizard.plan_details",
                 "observed",
-                f"after_operator_vehicle_modified_{label.lower()}",
+                f"after_saved_vehicle_modified_{label.lower()}",
             )
             return True
         try:
             if await _modal_or_error_visible(page):
                 msg = await _read_swal_message(page)
                 if is_vehicle_modified_human_gate(msg):
-                    # Choice lost / not applied — wait again briefly for operator
+                    # Choice not accepted yet: set it again and retry Next.
                     await _pause_then_dismiss_ok(page, pause_ms=500)
                     await _scroll_vehicle_modified_into_view(page)
-                    again = await _read_vehicle_modified_choice(page)
-                    if again in ("Y", "N"):
-                        await _click_wizard_next_once(page, proxy)
+                    await page.locator(css).first.check(timeout=5000)
+                    await _click_wizard_next_once(page, proxy)
                 elif msg and not re.search(
                     r"chassis.+tcf|already\s+exist|pay|payment", msg or "", re.I
                 ):
@@ -693,20 +660,9 @@ async def _resolve_vehicle_modified_and_advance(
         await page.wait_for_timeout(500)
 
     result.errors.append(
-        f"Vehicle Modified={label} was selected but Plan Details did not open after Next."
+        f"Vehicle Modified={label} was applied but Plan Details did not open after Next."
     )
     return False
-
-
-async def _wait_for_human_plan_details(
-    page: Any,
-    result: PlanDetailsAutomationResult,
-    *,
-    timeout_ms: int = _HUMAN_WAIT_DEFAULT_MS,
-) -> bool:
-    return await _resolve_vehicle_modified_and_advance(
-        page, result, timeout_ms=timeout_ms
-    )
 
 
 async def _click_next_to_additional(
@@ -851,12 +807,15 @@ async def run_plan_details_automation(
                 elif on_wizard:
                     out.warnings.append(
                         "Resume mode: quotation wizard open but Plan Details not active yet; "
-                        "waiting for operator (e.g. Vehicle Modified → Next)."
+                        "applying the saved Vehicle Modified choice and continuing."
                     )
-                    if not await _wait_for_human_plan_details(
-                        page, out, timeout_ms=human_wait_ms
+                    if not await _resolve_vehicle_modified_and_advance(
+                        page,
+                        out,
+                        choice=getattr(values, "vehicle_modified_choice", None),
+                        timeout_ms=human_wait_ms,
                     ):
-                        out.stopped_at = "resume_wait_timeout"
+                        out.stopped_at = "vehicle_modified_failed"
                         return out
                 else:
                     out.errors.append(
@@ -929,53 +888,12 @@ async def run_plan_details_automation(
             proxy = PlanDetailsDiscoveryResult(
                 success=False, stopped_at="basic_info_next"
             )
-            ok = await _click_wizard_next_once(
-                page, proxy, hold_restriction_popup=True
-            )
+            ok = await _click_wizard_next_once(page, proxy)
             out.next_clicked = bool(proxy.next_clicked)
             bi.next_clicked = bool(proxy.next_clicked)
             for msg in proxy.warnings:
                 if msg not in out.warnings:
                     out.warnings.append(msg)
-
-            if "plan_restriction" in (proxy.human_gates or []):
-                notice = next(
-                    (m for m in proxy.basic_info_blockers if is_plan_restriction_notice(m)),
-                    "Portal restriction notice",
-                )
-                out.human_action_required = (
-                    f"Portal notice: {notice}. Review it in the live browser, then "
-                    "approve to continue or stop."
-                )
-                if out.human_action_required not in out.warnings:
-                    out.warnings.append(out.human_action_required)
-                _record_out(out, "human.plan_restriction", "observed", "waiting_for_approval")
-                decision = await approvals.wait_for_decision(
-                    "plan_restriction", notice, human_wait_ms
-                )
-                out.human_action_required = None
-                if decision != "approve":
-                    out.errors.append(
-                        "Stopped at portal notice "
-                        + ("(timed out waiting for approval)" if decision == "timeout" else "(operator chose Stop)")
-                        + f": {notice}"
-                    )
-                    out.stopped_at = (
-                        "plan_restriction_timeout" if decision == "timeout" else "plan_restriction_stopped"
-                    )
-                    return out
-                out.warnings.append(f"Operator approved continuing after portal notice: {notice}")
-                await _dismiss_ok_modals(page)
-                if not await _plan_details_step_active(page):
-                    await _wait_for_portal_idle_or_plan_details(
-                        page, timeout_ms=10_000, require_plan_details=True
-                    )
-                if not await _plan_details_step_active(page):
-                    retry = PlanDetailsDiscoveryResult(
-                        success=False, stopped_at="basic_info_next_after_approval"
-                    )
-                    await _click_wizard_next_once(page, retry)
-                ok = bool(await _plan_details_step_active(page))
 
             needs_vm = (
                 "vehicle_modified" in (proxy.human_gates or [])
@@ -990,7 +908,7 @@ async def run_plan_details_automation(
             if needs_vm and not await _plan_details_step_active(page):
                 # Operator selects Yes/No; bot detects choice, clicks Next, continues.
                 if not await _resolve_vehicle_modified_and_advance(
-                    page, out, timeout_ms=human_wait_ms
+                    page, out, choice=vm_choice, timeout_ms=human_wait_ms
                 ):
                     out.stopped_at = "vehicle_modified_failed"
                     return out

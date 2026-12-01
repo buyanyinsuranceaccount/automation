@@ -67,10 +67,14 @@ def is_vehicle_modified_human_gate(message: str | None) -> bool:
     return bool(message and _HUMAN_GATE_RE.search(message))
 
 
-# Portal restriction notice (e.g. "Only Tpl is applicable for Vehicle Age greater
-# than 15"). Not a failure: the operator decides whether to continue.
+# Portal notices that are not failures. The popup is closed with OK and the run
+# continues without waiting for a person:
+#  - "Only Tpl is applicable for Vehicle Age greater than 15"
+#  - "Unable to Fetch Vehicle Value From E-Data" (the portal has no vehicle value)
 _PLAN_RESTRICTION_RE = re.compile(
-    r"only\s+tpl\s+is\s+applicable|vehicle\s+age\s+greater\s+than",
+    r"only\s+tpl\s+is\s+applicable"
+    r"|vehicle\s+age\s+greater\s+than"
+    r"|unable\s+to\s+fetch\s+vehicle\s+value",
     re.I,
 )
 
@@ -439,8 +443,6 @@ async def _wait_for_portal_idle_or_plan_details(
 async def _click_wizard_next_once(
     page: Any,
     result: PlanDetailsDiscoveryResult,
-    *,
-    hold_restriction_popup: bool = False,
 ) -> bool:
     """Click wizard Next once. Never click Submit/Print/Pay."""
     # Dismiss leftover OK modals first
@@ -543,12 +545,6 @@ async def _click_wizard_next_once(
 
     if alert_msg:
         result.warnings.append(f"Modal after Next: {alert_msg}")
-        if hold_restriction_popup and is_plan_restriction_notice(alert_msg):
-            # Leave the popup open on screen; the caller closes it on approval.
-            if "plan_restriction" not in result.human_gates:
-                result.human_gates.append("plan_restriction")
-            result.basic_info_blockers.append(alert_msg)
-            return False
         # Always pause so the alert is visible in Chromium, then click OK
         await _pause_then_dismiss_ok(page)
 
@@ -565,11 +561,20 @@ async def _click_wizard_next_once(
             return False
 
         if is_plan_restriction_notice(alert_msg):
-            # Human gate: the caller pauses for operator approval. Not an error.
-            if "plan_restriction" not in result.human_gates:
-                result.human_gates.append("plan_restriction")
-            result.basic_info_blockers.append(alert_msg)
-            return bool(await _plan_details_step_active(page))
+            # A portal notice (e.g. only TPL for vehicles over 15 years). The popup
+            # was already closed with OK; continue without waiting for a person.
+            result.warnings.append(
+                f"Portal notice acknowledged automatically: {alert_msg}"
+            )
+            idle = await _wait_for_portal_idle_or_plan_details(
+                page, timeout_ms=10_000, require_plan_details=True
+            )
+            if idle.get("advanced") or await _plan_details_step_active(page):
+                return True
+            result.errors.append(
+                f"Plan Details did not open after the portal notice: {alert_msg}"
+            )
+            return False
 
         is_hard = bool(_HARD_PORTAL_BLOCKER_RE.search(alert_msg)) or bool(
             re.search(

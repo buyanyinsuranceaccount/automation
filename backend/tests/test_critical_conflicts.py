@@ -68,8 +68,10 @@ def _full_payload(**vehicle_overrides) -> dict:
         },
         "vehicle": vehicle,
         "additional": {
-            "phone": None,
-            "email": None,
+            "phone": "0500000000",
+            "email": "ops@example.test",
+            "years_without_claim": "2",
+            "vehicle_modifications": "no",
             "mileage": None,
             "vehicle_value": None,
             "accident_history": None,

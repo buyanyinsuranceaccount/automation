@@ -166,6 +166,7 @@ async def test_generate_quotation_duplicate_run_blocked(
                 "gender": "female",
                 "registration_region": "Dubai",
                 "years_without_claim": "0",
+                "vehicle_modifications": "no",
                 "coverage_preference": "Motor Third Party Liability",
             },
         }
@@ -333,6 +334,7 @@ async def test_generate_quotation_stops_before_submit_without_approval(
                 "gender": "female",
                 "registration_region": "Dubai",
                 "years_without_claim": "0",
+                "vehicle_modifications": "no",
                 "coverage_preference": "Motor Third Party Liability",
             },
         }
@@ -422,6 +424,7 @@ async def test_generate_quotation_authorized_submit_shape(
                 "gender": "female",
                 "registration_region": "Dubai",
                 "years_without_claim": "0",
+                "vehicle_modifications": "no",
                 "coverage_preference": "Motor Third Party Liability",
             },
         }

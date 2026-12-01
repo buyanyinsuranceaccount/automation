@@ -308,6 +308,7 @@ def _vcc_payload(**add) -> ReviewPayload:
                 "gender": "female",
                 "registration_region": "Dubai",
                 "years_without_claim": "0",
+                "vehicle_modifications": "no",
                 "first_registration_date": "01/01/2026",
                 "has_valid_insurance": "no",
                 "previous_policy_type": "Motor Comprehensive",
@@ -612,7 +613,15 @@ def test_vcc_extraction_review_and_confirmation_flow(
 
     # Emirates To Register is required and operator-selected.
     payload["additional"].update(
-        {"phone": "0551234567", "email": "ops@example.test", "years_without_claim": "0"}
+        {
+            "phone": "0551234567",
+            "email": "ops@example.test",
+            "years_without_claim": "0",
+            "vehicle_modifications": "no",
+            "first_registration_date": "01/01/2026",
+            "has_valid_insurance": "no",
+            "previous_policy_type": "Motor Comprehensive",
+        }
     )
     refused = client.post(
         f"/api/jobs/{job_id}/review/confirm",
@@ -659,7 +668,11 @@ def test_vcc_dry_run_reports_vcc_stages_and_blocks_live(
             "phone": "0551234567",
             "email": "ops@example.test",
             "years_without_claim": "0",
+            "vehicle_modifications": "no",
             "registration_region": "Dubai",
+            "first_registration_date": "01/01/2026",
+            "has_valid_insurance": "no",
+            "previous_policy_type": "Motor Comprehensive",
         }
     )
     assert (
@@ -992,6 +1005,7 @@ def test_renewal_required_fields_are_unchanged_by_vcc_work() -> None:
                 "gender": "female",
                 "registration_region": "Dubai",
                 "years_without_claim": "0",
+                "vehicle_modifications": "no",
             },
         }
     )

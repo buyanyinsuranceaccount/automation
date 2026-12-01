@@ -340,6 +340,7 @@ def test_dry_run_validation_includes_foundation_notes_and_blocks_live(
                 "policyholder_type": "individual",
                 "registration_region": "Dubai",
                 "years_without_claim": "2",
+                "vehicle_modifications": "no",
                 "gender": "female",
             },
         }
