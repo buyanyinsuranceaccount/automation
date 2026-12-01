@@ -120,12 +120,8 @@ export async function uploadDocuments(
   });
 }
 
-export async function extractJob(
-  jobId: string,
-  options: { force?: boolean } = {},
-): Promise<Job> {
-  const force = options.force ? "true" : "false";
-  return request<Job>(`/api/jobs/${jobId}/extract?force=${force}`, {
+export async function extractJob(jobId: string): Promise<Job> {
+  return request<Job>(`/api/jobs/${jobId}/extract`, {
     method: "POST",
   });
 }

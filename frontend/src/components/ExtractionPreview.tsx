@@ -42,13 +42,14 @@ const VEHICLE_KEYS = [
   "traffic_file_number",
 ] as const;
 
+// Only the name fields (backend-flagged) show "Needs verification". A value that
+// was not read is simply blank: no highlight and no message.
 function reasonFromField(
   issue: FieldIssue,
   reason?: FieldReason,
 ): FieldReason {
+  if (reason === "not_extracted") return "ok";
   if (reason) return reason;
-  if (issue === "uncertain" || issue === "conflict") return "needs_verification";
-  if (issue === "missing") return "not_extracted";
   return "ok";
 }
 

@@ -114,7 +114,7 @@ function PendingFileList({
                 onCategoryChange(item.id, e.target.value as DocumentCategory)
               }
               aria-label={`Document type for ${item.file.name}`}
-              className={`rounded-lg border bg-surface-muted px-2.5 py-2 text-sm outline-none focus:border-accent focus:ring-2 focus:ring-[var(--ring)] ${
+              className={`rounded-lg border bg-surface-muted px-2.5 py-2 outline-none focus:border-accent focus:ring-2 focus:ring-[var(--ring)] ${
                 item.category
                   ? "border-border text-foreground"
                   : "border-amber-300 text-muted"
@@ -370,12 +370,12 @@ export function UploadWorkspace() {
     }
   }
 
-  async function onExtract(force = false) {
+  async function onExtract() {
     if (!job) return;
     setError(null);
     setExtracting(true);
     try {
-      const updated = await extractJob(job.id, { force });
+      const updated = await extractJob(job.id);
       setJob(updated);
       if (updated.extraction && !updated.extraction_stale) {
         setActiveStep(3);
@@ -860,24 +860,13 @@ export function UploadWorkspace() {
               <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
                 <Button
                   type="button"
-                  variant="secondary"
-                  onClick={() => onExtract(true)}
-                  disabled={extracting || job.documents.length === 0}
-                  title="Ignores cache and calls OpenAI for every extractable document"
-                >
-                  Force re-extract all
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => onExtract(false)}
+                  onClick={() => onExtract()}
                   disabled={extracting || job.documents.length === 0}
                   className={extracting ? "animate-pulse-soft" : ""}
                 >
                   {extracting
                     ? "Extracting…"
-                    : job.extraction
-                      ? "Extract new / changed only"
-                      : "Extract information"}
+                    : "Extract information"}
                 </Button>
               </div>
 

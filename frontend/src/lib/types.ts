@@ -23,7 +23,7 @@ export const INSURANCE_TYPE_OPTIONS: {
   {
     value: "buy_vcc",
     label: "Buy Insurance for a New or Used Car",
-    description: "VCC · Emirates ID, driving licence and Vehicle Clearance Certificate.",
+    description: "Vehicle Clearance Certificate (VCC), Emirates ID, Driving Licence.",
   },
 ];
 
@@ -224,7 +224,6 @@ export interface ExtractionStats {
   openai_calls: number;
   cache_hits: number;
   documents_considered: number;
-  force: boolean;
 }
 
 export type InsurerId = "fidelity_united" | "sukoon";

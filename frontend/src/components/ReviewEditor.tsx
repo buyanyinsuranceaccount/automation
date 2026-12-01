@@ -34,12 +34,11 @@ import { useEffect, useMemo, useState } from "react";
 
 type ReviewSection = "customer" | "driving_licence" | "vehicle" | "vcc";
 
+// Only the name fields (backend-flagged) show "Needs verification". A value that
+// was not read is simply blank: no highlight and no message.
 function reasonFromMeta(meta?: FieldProvenance): FieldReason {
+  if (meta?.reason === "not_extracted") return "ok";
   if (meta?.reason) return meta.reason;
-  if (meta?.issue === "uncertain" || meta?.issue === "conflict") {
-    return "needs_verification";
-  }
-  if (meta?.issue === "missing") return "not_extracted";
   return "ok";
 }
 
@@ -677,27 +676,6 @@ export function ReviewEditor({
               </select>
             </label>
 
-            <label className="flex items-start gap-2 rounded-xl border border-amber-200 bg-warning-soft px-3 py-2.5 sm:col-span-2">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                checked={Boolean(additional.name_parts_verified)}
-                disabled={!additional.first_name || !additional.last_name}
-                onChange={(e) =>
-                  setPayload({
-                    ...payload,
-                    additional: {
-                      ...additional,
-                      name_parts_verified: e.target.checked,
-                    },
-                  })
-                }
-              />
-              <span className="text-xs text-foreground">
-                I verified first and last name for insurer use (required before
-                Sukoon live automation; suggested splits are not trusted).
-              </span>
-            </label>
 
             <label className="rounded-xl border border-border bg-surface px-3 py-2.5">
               <FieldLabel>
