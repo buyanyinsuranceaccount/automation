@@ -108,6 +108,7 @@ async def test_open_motor_new_quotation_retries_then_clear_error():
     page.wait_for_timeout = AsyncMock()
 
     quote = MagicMock()
+    quote.is_visible = AsyncMock(return_value=False)  # submenu closed
     quote.wait_for = AsyncMock(side_effect=TimeoutError("not visible"))
     quote.click = AsyncMock()
 
@@ -123,7 +124,7 @@ async def test_open_motor_new_quotation_retries_then_clear_error():
 
     assert exc.value.stage == "nav_new_quotation"
     assert "new_quotation" in str(exc.value).lower()
-    assert motor.click.await_count == 2
+    assert motor.click.await_count == 2  # closed both times: Motor opened each attempt
 
 
 @pytest.mark.asyncio

@@ -825,8 +825,11 @@ async def _open_motor_new_quotation(page: Any) -> None:
     last_error: Exception | None = None
     for attempt in range(2):
         try:
-            await motor.click(timeout=10000)
             quote = await _new_quotation_locator(page)
+            # Motor is a toggle: click it only when its submenu is closed, so a
+            # retry never closes a menu that is already open.
+            if not await quote.is_visible():
+                await motor.click(timeout=10000)
             await quote.wait_for(state="visible", timeout=10000)
             await quote.click(timeout=10000)
             return
@@ -1443,6 +1446,22 @@ async def _fill_basic_info(page: Any, values: FidelityBasicInfoCaseValues, resul
             )
 
 
+async def _clear_late_notices(
+    page: Any, result: BasicInfoTestRunResult, *, source: str, rounds: int = 3
+) -> None:
+    """
+    Close portal notices that arrive late (e.g. "Unable To Retrieve AutoData
+    Details"). The portal raises them from background requests, so their timing
+    varies: sweep a few times with a short wait, clicking OK each time. A
+    chassis + TCF duplicate is still recorded as a hard error.
+    """
+    for i in range(rounds):
+        await page.wait_for_timeout(500)
+        if not await _modal_or_error_visible(page):
+            return
+        await _record_duplicate_chassis_tcf_blocker(page, result, source=f"{source}_{i}")
+
+
 async def _fill_basic_info_core(
     page: Any, values: FidelityBasicInfoCaseValues, result: BasicInfoTestRunResult
 ) -> None:
@@ -1531,6 +1550,7 @@ async def _fill_basic_info_core(
     # Please proceed as New Quote."). Record + click OK so it cannot cover the form;
     # a chassis + TCF duplicate is recorded as a hard error.
     await _record_duplicate_chassis_tcf_blocker(page, result, source="after_chassis")
+    await _clear_late_notices(page, result, source="after_chassis_late")
 
     async def _field_has_value(css: str) -> bool:
         try:
@@ -1564,6 +1584,7 @@ async def _fill_basic_info_core(
             "(expected when Mulem lookup failed)."
         )
 
+    await _clear_late_notices(page, result, source="before_make")
     # If autofill left Make/Model empty, use verified OCR values only — never invent
     if not autofill["make"]:
         if values.vehicle_make:
@@ -1585,6 +1606,7 @@ async def _fill_basic_info_core(
     else:
         _record(result, "basic.vehicle_make", "skipped", "portal_autofill")
 
+    await _clear_late_notices(page, result, source="before_model")
     if not autofill["model"]:
         if values.vehicle_model:
             if await _select_by_label(page, sel.VEHICLE_MODEL, values.vehicle_model):
@@ -1605,6 +1627,7 @@ async def _fill_basic_info_core(
     else:
         _record(result, "basic.vehicle_model", "skipped", "portal_autofill")
 
+    await _clear_late_notices(page, result, source="before_year")
     if not autofill["year"] and values.manufacturing_year:
         if await _select_by_label(page, sel.VEHICLE_YEAR, values.manufacturing_year):
             _record(result, "basic.vehicle_year", "filled", "ocr_fallback")
@@ -1617,6 +1640,7 @@ async def _fill_basic_info_core(
     elif autofill["year"]:
         _record(result, "basic.vehicle_year", "skipped", "portal_autofill")
 
+    await _clear_late_notices(page, result, source="before_years")
     if await _select_by_label(page, sel.YEARS_WITHOUT_CLAIM, values.years_without_claim_option):
         _record(result, "basic.years_without_claim", "filled")
     else:

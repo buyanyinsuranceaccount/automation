@@ -71,10 +71,12 @@ def is_vehicle_modified_human_gate(message: str | None) -> bool:
 # continues without waiting for a person:
 #  - "Only Tpl is applicable for Vehicle Age greater than 15"
 #  - "Unable to Fetch Vehicle Value From E-Data" (the portal has no vehicle value)
+#  - "Unable To Retrieve AutoData Details" (the portal has no make/model data)
 _PLAN_RESTRICTION_RE = re.compile(
     r"only\s+tpl\s+is\s+applicable"
     r"|vehicle\s+age\s+greater\s+than"
-    r"|unable\s+to\s+fetch\s+vehicle\s+value",
+    r"|unable\s+to\s+fetch\s+vehicle\s+value"
+    r"|unable\s+to\s+retrieve\s+autodata",
     re.I,
 )
 
