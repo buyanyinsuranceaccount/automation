@@ -1306,7 +1306,7 @@ def test_customs_prompt_asks_for_the_emirate_header_line_not_logo_text() -> None
 
     prompt = _category_extraction_instructions(DC.vcc)
     assert "emirate customs line" in prompt
-    assert "Do not take the English logo text" in prompt
+    assert "never use it" in prompt
 
 
 def test_umm_al_quwain_header_line_maps_to_portal_option() -> None:
@@ -1456,3 +1456,15 @@ def test_tpl_failure_never_falls_back(monkeypatch) -> None:
     plan = vw.resolve_plan_option("tpl")
     used, ok = asyncio.run(vw._select_vcc_plan_with_fallback(None, plan, _pd_result()))
     assert ok is False and calls == ["tpl"]
+
+
+def test_customs_field_definition_points_to_centre_header_not_logo() -> None:
+    from app.extraction_schema import DocumentVisionExtraction
+    from app.services.extract import _category_extraction_instructions
+
+    desc = DocumentVisionExtraction.model_fields["vcc_customs_center"].description
+    assert "English value as printed" not in desc
+    assert "CENTRE of the header" in desc and "top-left logo" in desc
+    prompt = _category_extraction_instructions(DC.vcc)
+    assert "top-LEFT logo" in prompt
+    assert "bottom-right" in prompt and "vcc_issuer_email" in prompt

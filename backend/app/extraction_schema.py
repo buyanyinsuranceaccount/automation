@@ -248,9 +248,11 @@ class DocumentVisionExtraction(BaseModel):
     vcc_customs_center: OptionalText = Field(
         default_factory=OptionalText,
         description=(
-            "VCC only: issuing customs center/authority printed on the card, "
-            "English value as printed (e.g. 'Dubai Customs'). Not the federal "
-            "authority name. Null if not printed."
+            "VCC only: the emirate customs office line printed in the CENTRE of the "
+            "header, under the federal authority title (Arabic 'جمارك <emirate>', "
+            "e.g. جمارك أم القيوين, or English '<Emirate> Customs'). Copy it as "
+            "printed. NOT the top-left logo text 'UAE Customs' and NOT the federal "
+            "authority name. Null if no emirate line is printed."
         ),
     )
     vcc_issuer_email: OptionalText = Field(
